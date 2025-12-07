@@ -1,0 +1,95 @@
+services:
+  # FortiGate MCP Server (HTTP wrapper)
+  fortigate-mcp:
+    build:
+      context: ./fortigate-mcp
+      dockerfile: Dockerfile
+    container_name: fortigate-mcp
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - FORTIGATE_HOST=${FORTIGATE_HOST}
+      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY}
+      - FORTIGATE_VERIFY_SSL=${FORTIGATE_VERIFY_SSL:-false}
+      - MCP_HTTP_PORT=3001
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["node", "dist/http-server.js"]
+    networks:
+      - fortigate-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Next.js Dashboard
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    container_name: fortigate-dashboard
+    restart: unless-stopped
+    ports:
+      - "3002:3000"   # HTTP
+      - "3443:3443"   # HTTPS
+    environment:
+      - FORTIGATE_HOST=${FORTIGATE_HOST}
+      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY}
+      - FORTIGATE_VERIFY_SSL=${FORTIGATE_VERIFY_SSL:-false}
+      - MCP_SERVER_URL=http://fortigate-mcp:3001
+      - DATABASE_PATH=/app/data/fortigate.db
+      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:-}
+      - NEXT_PUBLIC_USE_DEMO_DATA=${USE_DEMO_DATA:-false}
+      - NEXT_PUBLIC_GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - NODE_TLS_REJECT_UNAUTHORIZED=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - fortigate-data:/app/data
+      - ./certs:/app/certs:ro   # SSL certificates (read-only)
+    depends_on:
+      fortigate-mcp:
+        condition: service_healthy
+    networks:
+      - fortigate-net
+  # Data Collector (cron job)
+  collector:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: fortigate-collector
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for web service to be ready..."
+        sleep 30
+        while true; do
+          echo "Collecting metrics at $$(date)"
+          wget -q -O - --post-data="" "http://web:3000/api/collect" || echo "Collection failed"
+          sleep 30
+        done
+    environment:
+      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - web
+    networks:
+      - fortigate-net
+
+networks:
+  fortigate-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: "0.0.0.0"
+
+volumes:
+  fortigate-data:
+    driver: local
+
