@@ -7,7 +7,7 @@ set -e
 # ============================================
 # CONFIGURATION - Update these values
 # ============================================
-PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project-id}"
+PROJECT_ID="${GCP_PROJECT_ID:-myfortidashboard}"
 ZONE="${GCP_ZONE:-us-central1-a}"
 VM_NAME="${GCP_VM_NAME:-fortigate-dashboard}"
 GITHUB_REPO="https://github.com/macdad222/fortigate-dashboard.git"
