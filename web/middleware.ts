@@ -18,7 +18,11 @@ export async function middleware(request: NextRequest) {
   // Check setup and auth status via internal API call
   // We need to make this call to check the database state
   try {
-    const baseUrl = request.nextUrl.origin;
+    // Use internal HTTP endpoint to avoid HTTPS proxy loop
+    // In Docker: Next.js runs on port 3000 internally
+    // In dev: Uses PORT env var or defaults to 3000
+    const internalPort = process.env.PORT || '3000';
+    const baseUrl = `http://127.0.0.1:${internalPort}`;
     const sessionResponse = await fetch(`${baseUrl}/api/auth/session`, {
       headers: {
         cookie: request.headers.get('cookie') || '',
