@@ -26,7 +26,7 @@ export interface AgentConfig {
   systemInstruction: string;
 
   /**
-   * Optional: Gemini model to use. Defaults to 'gemini-2.5-flash-native-audio-preview-09-2025'.
+   * Optional: Gemini model to use. Defaults to 'gemini-2.0-flash-exp'.
    */
   model?: string;
 

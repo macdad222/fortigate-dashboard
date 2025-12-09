@@ -62,7 +62,7 @@ export class GeminiVoiceAgent {
 
     // Connect to Gemini Live API
     this.sessionPromise = this.ai.live.connect({
-      model: config.model || 'gemini-2.5-flash-native-audio-preview-09-2025',
+      model: config.model || 'gemini-2.0-flash-exp',
       callbacks: {
         onopen: () => {
           console.log('Gemini Live API Connected');
