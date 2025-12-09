@@ -23,11 +23,15 @@ export async function middleware(request: NextRequest) {
       headers: {
         cookie: request.headers.get('cookie') || '',
       },
+      cache: 'no-store', // Prevent caching of session checks
     });
 
     if (!sessionResponse.ok) {
-      // If session API fails, allow request to continue (fail open for now)
-      return NextResponse.next();
+      // If session API fails, redirect to login (fail-closed for security)
+      console.error('Session API failed with status:', sessionResponse.status);
+      const loginUrl = new URL('/login', request.url);
+      loginUrl.searchParams.set('redirect', pathname);
+      return NextResponse.redirect(loginUrl);
     }
 
     const sessionData = await sessionResponse.json();
@@ -65,8 +69,14 @@ export async function middleware(request: NextRequest) {
 
     return NextResponse.next();
   } catch (error) {
-    // If there's an error checking auth, allow request to continue
+    // If there's an error checking auth, redirect to login (fail-closed for security)
     console.error('Middleware error:', error);
+    // Only redirect to login if not already on login/setup pages to avoid redirect loops
+    if (!pathname.startsWith('/login') && !pathname.startsWith('/setup') && !pathname.startsWith('/api/')) {
+      const loginUrl = new URL('/login', request.url);
+      loginUrl.searchParams.set('redirect', pathname);
+      return NextResponse.redirect(loginUrl);
+    }
     return NextResponse.next();
   }
 }
