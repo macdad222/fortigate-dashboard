@@ -6,10 +6,23 @@ import {
   cleanupOldData,
   getPreviousBandwidthRecord,
 } from '@/lib/db'
+import { getAllSettings } from '@/lib/settings'
 
-// FortiGate API configuration
-const FORTIGATE_HOST = process.env.FORTIGATE_HOST || 'localhost'
-const FORTIGATE_API_KEY = process.env.FORTIGATE_API_KEY || ''
+// Get FortiGate credentials from settings (with fallback to env vars)
+function getFortiGateConfig() {
+  try {
+    const settings = getAllSettings()
+    return {
+      host: settings.fortigateHost || process.env.FORTIGATE_HOST || 'localhost',
+      apiKey: settings.fortigateApiKey || process.env.FORTIGATE_API_KEY || '',
+    }
+  } catch {
+    return {
+      host: process.env.FORTIGATE_HOST || 'localhost',
+      apiKey: process.env.FORTIGATE_API_KEY || '',
+    }
+  }
+}
 
 // Friendly names for SD-WAN interfaces
 const INTERFACE_NAMES: Record<string, string> = {
@@ -19,7 +32,8 @@ const INTERFACE_NAMES: Record<string, string> = {
 }
 
 async function fortigateAPI(endpoint: string) {
-  const url = `https://${FORTIGATE_HOST}${endpoint}`
+  const { host, apiKey } = getFortiGateConfig()
+  const url = `https://${host}${endpoint}`
   
   try {
     const controller = new AbortController()
@@ -28,7 +42,7 @@ async function fortigateAPI(endpoint: string) {
     const response = await fetch(url, {
       method: 'GET',
       headers: {
-        'Authorization': `Bearer ${FORTIGATE_API_KEY}`,
+        'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       cache: 'no-store',

@@ -103,8 +103,8 @@ export default function Dashboard() {
           setEnableVoiceAgent(data.enableVoiceAgent !== false)
         }
       } catch (err) {
-        // Fallback to env var
-        setGeminiApiKey(process.env.NEXT_PUBLIC_GEMINI_API_KEY || '')
+        console.error('Failed to fetch client settings:', err)
+        // API fetch failed - voice agent won't work without API key
       }
     }
     fetchClientSettings()

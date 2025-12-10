@@ -38,7 +38,10 @@ export default function SetupPage() {
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [connectionInfo, setConnectionInfo] = useState<{ hostname?: string; model?: string; version?: string } | null>(null);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [geminiStatus, setGeminiStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
+  const [geminiInfo, setGeminiInfo] = useState<{ modelsAvailable?: number } | null>(null);
 
   const [data, setData] = useState<SetupData>({
     fortigateHost: '',
@@ -90,6 +93,39 @@ export default function SetupPage() {
     } catch (err) {
       setConnectionStatus('error');
       setError('Failed to test connection');
+    }
+  };
+
+  const testGeminiKey = async () => {
+    if (!data.geminiApiKey) {
+      setError('Please enter your Gemini API key');
+      return;
+    }
+
+    setGeminiStatus('testing');
+    setError('');
+
+    try {
+      const response = await fetch('/api/settings/test-gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: data.geminiApiKey,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (result.success) {
+        setGeminiStatus('success');
+        setGeminiInfo(result);
+      } else {
+        setGeminiStatus('error');
+        setError(result.error || 'API key validation failed');
+      }
+    } catch (err) {
+      setGeminiStatus('error');
+      setError('Failed to test API key');
     }
   };
 
@@ -374,29 +410,82 @@ export default function SetupPage() {
                 </div>
 
                 {data.enableVoiceAgent && (
-                  <div>
-                    <label className="block text-sm font-medium text-slate-300 mb-2">
-                      Google Gemini API Key
-                    </label>
-                    <input
-                      type="password"
-                      value={data.geminiApiKey}
-                      onChange={(e) => updateData({ geminiApiKey: e.target.value })}
-                      className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50"
-                      placeholder="Enter your Gemini API key (optional)"
-                    />
-                    <p className="text-xs text-slate-500 mt-1">
-                      Get your API key from{' '}
-                      <a
-                        href="https://aistudio.google.com/app/apikey"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-cyber-cyan hover:underline"
-                      >
-                        Google AI Studio
-                      </a>
-                    </p>
-                  </div>
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-300 mb-2">
+                        Google Gemini API Key
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showGeminiKey ? 'text' : 'password'}
+                          value={data.geminiApiKey}
+                          onChange={(e) => {
+                            updateData({ geminiApiKey: e.target.value });
+                            setGeminiStatus('idle');
+                          }}
+                          className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
+                          placeholder="Enter your Gemini API key"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGeminiKey(!showGeminiKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        >
+                          {showGeminiKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Get your API key from{' '}
+                        <a
+                          href="https://aistudio.google.com/app/apikey"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-cyber-cyan hover:underline"
+                        >
+                          Google AI Studio
+                        </a>
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={testGeminiKey}
+                      disabled={geminiStatus === 'testing' || !data.geminiApiKey}
+                      className="w-full py-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {geminiStatus === 'testing' ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          Testing API Key...
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-5 h-5" />
+                          Test API Key
+                        </>
+                      )}
+                    </button>
+
+                    {geminiStatus === 'success' && geminiInfo && (
+                      <div className="p-4 bg-cyber-green/10 border border-cyber-green/30 rounded-lg">
+                        <div className="flex items-center gap-2 text-cyber-green mb-2">
+                          <CheckCircle className="w-5 h-5" />
+                          <span className="font-medium">API Key Valid</span>
+                        </div>
+                        <p className="text-sm text-slate-300">
+                          Your Gemini API key is working. {geminiInfo.modelsAvailable} models available.
+                        </p>
+                      </div>
+                    )}
+
+                    {geminiStatus === 'error' && (
+                      <div className="p-4 bg-red-500/10 border border-red-500/30 rounded-lg">
+                        <div className="flex items-center gap-2 text-red-400">
+                          <AlertCircle className="w-5 h-5" />
+                          <span className="font-medium">API Key Invalid</span>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
