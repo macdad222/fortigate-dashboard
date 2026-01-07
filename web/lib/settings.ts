@@ -88,11 +88,17 @@ function decrypt(encryptedText: string): string {
   return decrypted;
 }
 
+// Voice provider type
+export type VoiceProviderSetting = 'gemini' | 'grok' | 'openai';
+
 // Settings types
 export interface AppSettings {
   fortigateHost: string;
   fortigateApiKey: string;
   geminiApiKey: string;
+  grokApiKey: string;
+  openaiApiKey: string;
+  voiceProvider: VoiceProviderSetting;
   enableVoiceAgent: boolean;
   enableAuth: boolean;
   enableHttps: boolean;
@@ -104,6 +110,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   fortigateHost: '',
   fortigateApiKey: '',
   geminiApiKey: '',
+  grokApiKey: '',
+  openaiApiKey: '',
+  voiceProvider: 'gemini',
   enableVoiceAgent: true,
   enableAuth: true,
   enableHttps: false,
@@ -111,7 +120,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 // Sensitive keys that should be encrypted
-const SENSITIVE_KEYS = ['fortigateApiKey', 'geminiApiKey'];
+const SENSITIVE_KEYS = ['fortigateApiKey', 'geminiApiKey', 'grokApiKey', 'openaiApiKey'];
 
 // Get a single setting
 export function getSetting(key: string): string | null {

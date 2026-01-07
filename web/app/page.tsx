@@ -79,10 +79,17 @@ async function fetchHistoryData(range: TimeRange): Promise<TrendData> {
   return response.json()
 }
 
+type VoiceProvider = 'gemini' | 'grok' | 'openai'
+
 export default function Dashboard() {
   const [timeRange, setTimeRange] = useState<TimeRange>('24h')
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [geminiApiKey, setGeminiApiKey] = useState<string>('')
+  const [voiceApiKeys, setVoiceApiKeys] = useState<{
+    gemini?: string
+    grok?: string
+    openai?: string
+  }>({})
+  const [voiceProvider, setVoiceProvider] = useState<VoiceProvider>('gemini')
   const [enableVoiceAgent, setEnableVoiceAgent] = useState<boolean>(true)
   
   // Initialize lastUpdated on client only to avoid hydration mismatch
@@ -92,14 +99,19 @@ export default function Dashboard() {
     }
   }, [lastUpdated])
 
-  // Fetch client settings (Gemini API key)
+  // Fetch client settings (API keys for voice providers)
   useEffect(() => {
     async function fetchClientSettings() {
       try {
         const response = await fetch('/api/settings/client')
         if (response.ok) {
           const data = await response.json()
-          setGeminiApiKey(data.geminiApiKey || '')
+          setVoiceApiKeys({
+            gemini: data.geminiApiKey || '',
+            grok: data.grokApiKey || '',
+            openai: data.openaiApiKey || '',
+          })
+          setVoiceProvider(data.voiceProvider || 'gemini')
           setEnableVoiceAgent(data.enableVoiceAgent !== false)
         }
       } catch (err) {
@@ -340,10 +352,11 @@ export default function Dashboard() {
         </div>
       </footer>
 
-      {/* Voice Agent */}
+      {/* Voice Agent - Supports Gemini, Grok, and OpenAI */}
       {enableVoiceAgent && (
         <VoiceAgent
-          apiKey={geminiApiKey}
+          apiKeys={voiceApiKeys}
+          defaultProvider={voiceProvider}
           getDashboardData={getDashboardData}
           getTrendData={getTrendData}
           onTimeRangeChange={handleTimeRangeChange}

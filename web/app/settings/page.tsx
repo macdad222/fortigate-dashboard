@@ -19,15 +19,26 @@ import {
   Wifi,
 } from 'lucide-react';
 
+type VoiceProvider = 'gemini' | 'grok' | 'openai';
+
 interface SettingsData {
   fortigateHost: string;
   fortigateApiKey: string;
   geminiApiKey: string;
+  grokApiKey: string;
+  openaiApiKey: string;
+  voiceProvider: VoiceProvider;
   enableVoiceAgent: boolean;
   enableAuth: boolean;
   enableHttps: boolean;
   setupComplete: boolean;
 }
+
+const PROVIDER_INFO: Record<VoiceProvider, { name: string; description: string; color: string }> = {
+  gemini: { name: 'Google Gemini', description: 'Gemini Multimodal Live API', color: 'cyber-cyan' },
+  grok: { name: 'xAI Grok', description: 'Grok Realtime Voice API', color: 'amber-500' },
+  openai: { name: 'OpenAI', description: 'OpenAI Realtime API', color: 'green-500' },
+};
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -50,10 +61,16 @@ export default function SettingsPage() {
   const [passwordError, setPasswordError] = useState('');
   const [passwordSuccess, setPasswordSuccess] = useState('');
 
+  const [showGrokKey, setShowGrokKey] = useState(false);
+  const [showOpenAIKey, setShowOpenAIKey] = useState(false);
+
   const [settings, setSettings] = useState<SettingsData>({
     fortigateHost: '',
     fortigateApiKey: '',
     geminiApiKey: '',
+    grokApiKey: '',
+    openaiApiKey: '',
+    voiceProvider: 'gemini',
     enableVoiceAgent: true,
     enableAuth: true,
     enableHttps: false,
@@ -343,7 +360,7 @@ export default function SettingsPage() {
               </div>
               <div>
                 <h2 className="text-lg font-semibold text-white">Voice AI Agent</h2>
-                <p className="text-sm text-slate-400">Configure voice interactions with Google Gemini</p>
+                <p className="text-sm text-slate-400">Configure voice interactions with AI providers</p>
               </div>
             </div>
 
@@ -365,27 +382,122 @@ export default function SettingsPage() {
               </div>
 
               {settings.enableVoiceAgent && (
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-2">
-                    Gemini API Key
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showGeminiKey ? 'text' : 'password'}
-                      value={settings.geminiApiKey}
-                      onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
-                      className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
-                      placeholder="Enter API key to update"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey(!showGeminiKey)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                    >
-                      {showGeminiKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
+                <>
+                  {/* Provider Selection */}
+                  <div>
+                    <label className="block text-sm font-medium text-slate-300 mb-3">
+                      Voice AI Provider
+                    </label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {(Object.keys(PROVIDER_INFO) as VoiceProvider[]).map((provider) => {
+                        const info = PROVIDER_INFO[provider];
+                        const isSelected = settings.voiceProvider === provider;
+                        return (
+                          <button
+                            key={provider}
+                            type="button"
+                            onClick={() => updateSettings({ voiceProvider: provider })}
+                            className={`p-4 rounded-lg border-2 text-left transition-all ${
+                              isSelected
+                                ? 'border-cyber-green bg-cyber-green/10'
+                                : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
+                            }`}
+                          >
+                            <p className={`font-medium ${isSelected ? 'text-cyber-green' : 'text-white'}`}>
+                              {info.name}
+                            </p>
+                            <p className="text-xs text-slate-400 mt-1">{info.description}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+
+                  {/* API Keys for each provider */}
+                  <div className="space-y-4 pt-2">
+                    {/* Gemini API Key */}
+                    <div className={settings.voiceProvider === 'gemini' ? '' : 'opacity-50'}>
+                      <label className="block text-sm font-medium text-slate-300 mb-2">
+                        Google Gemini API Key
+                        {settings.voiceProvider === 'gemini' && (
+                          <span className="ml-2 text-xs text-cyber-green">(Active)</span>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showGeminiKey ? 'text' : 'password'}
+                          value={settings.geminiApiKey}
+                          onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
+                          className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
+                          placeholder="Enter Gemini API key"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGeminiKey(!showGeminiKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        >
+                          {showGeminiKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Grok API Key */}
+                    <div className={settings.voiceProvider === 'grok' ? '' : 'opacity-50'}>
+                      <label className="block text-sm font-medium text-slate-300 mb-2">
+                        xAI Grok API Key
+                        {settings.voiceProvider === 'grok' && (
+                          <span className="ml-2 text-xs text-cyber-green">(Active)</span>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showGrokKey ? 'text' : 'password'}
+                          value={settings.grokApiKey}
+                          onChange={(e) => updateSettings({ grokApiKey: e.target.value })}
+                          className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
+                          placeholder="Enter Grok API key"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGrokKey(!showGrokKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        >
+                          {showGrokKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* OpenAI API Key */}
+                    <div className={settings.voiceProvider === 'openai' ? '' : 'opacity-50'}>
+                      <label className="block text-sm font-medium text-slate-300 mb-2">
+                        OpenAI API Key
+                        {settings.voiceProvider === 'openai' && (
+                          <span className="ml-2 text-xs text-cyber-green">(Active)</span>
+                        )}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showOpenAIKey ? 'text' : 'password'}
+                          value={settings.openaiApiKey}
+                          onChange={(e) => updateSettings({ openaiApiKey: e.target.value })}
+                          className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
+                          placeholder="Enter OpenAI API key"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOpenAIKey(!showOpenAIKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                        >
+                          {showOpenAIKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-slate-500 mt-2">
+                    You can configure API keys for multiple providers. The selected provider will be used for voice interactions.
+                  </p>
+                </>
               )}
             </div>
           </div>

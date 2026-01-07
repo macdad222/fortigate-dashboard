@@ -3,11 +3,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { VoiceAgentButton } from './VoiceAgentButton';
 import { VoiceAgentPanel } from './VoiceAgentPanel';
-import { useVoiceAgent } from '@/lib/voice-agent/useVoiceAgent';
+import { useVoiceAgent, type ProviderApiKeys } from '@/lib/voice-agent/useVoiceAgent';
+import { VoiceProvider } from '@/lib/voice-agent/base-types';
 import type { DashboardData, TrendData, TimeRange } from '@/lib/types';
 
 interface VoiceAgentProps {
-  apiKey: string;
+  apiKeys: ProviderApiKeys;
+  defaultProvider?: VoiceProvider;
   getDashboardData: () => DashboardData | null;
   getTrendData: () => TrendData | null;
   onTimeRangeChange?: (range: TimeRange) => void;
@@ -16,9 +18,11 @@ interface VoiceAgentProps {
 
 /**
  * Main Voice Agent component with floating button and expandable panel
+ * Supports multiple AI providers: Gemini, Grok, OpenAI
  */
 export function VoiceAgent({
-  apiKey,
+  apiKeys,
+  defaultProvider = 'gemini',
   getDashboardData,
   getTrendData,
   onTimeRangeChange,
@@ -27,7 +31,8 @@ export function VoiceAgent({
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   const [state, actions] = useVoiceAgent({
-    apiKey,
+    apiKeys,
+    defaultProvider,
     getDashboardData,
     getTrendData,
     onTimeRangeChange,
@@ -75,8 +80,9 @@ export function VoiceAgent({
     setIsPanelOpen(false);
   }, []);
 
-  // Don't render if no API key
-  if (!apiKey) {
+  // Don't render if no API key for the default provider
+  const hasApiKey = apiKeys[defaultProvider];
+  if (!hasApiKey) {
     return null;
   }
 
@@ -95,6 +101,8 @@ export function VoiceAgent({
         transcript={state.transcript}
         currentAudioBuffer={state.currentAudioBuffer}
         error={state.error}
+        activeProvider={state.activeProvider}
+        activeModel={state.activeModel}
         onClearTranscript={actions.clearTranscript}
       />
     </>

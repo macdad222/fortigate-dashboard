@@ -22,7 +22,10 @@ export async function POST(request: NextRequest) {
     const {
       fortigateHost,
       fortigateApiKey,
+      voiceProvider,
       geminiApiKey,
+      grokApiKey,
+      openaiApiKey,
       enableVoiceAgent,
       enableAuth,
       adminUsername,
@@ -66,7 +69,10 @@ export async function POST(request: NextRequest) {
     const settings: Partial<AppSettings> = {
       fortigateHost,
       fortigateApiKey,
+      voiceProvider: voiceProvider || 'gemini',
       geminiApiKey: geminiApiKey || '',
+      grokApiKey: grokApiKey || '',
+      openaiApiKey: openaiApiKey || '',
       enableVoiceAgent: enableVoiceAgent !== false,
       enableAuth: true, // Authentication is always required
       enableHttps: false, // Will be configured separately

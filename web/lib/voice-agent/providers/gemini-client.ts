@@ -1,25 +1,37 @@
+/**
+ * Gemini Voice Agent - Implementation for Google's Gemini Multimodal Live API
+ */
+
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
-import { createPcmBlob, decodeAudioData, PCM_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, base64ToUint8Array } from './audio-utils';
-import { AgentConfig, AgentCallbacks } from './types';
+import { 
+  IVoiceAgent, 
+  VoiceAgentConfig, 
+  VoiceAgentCallbacks,
+  VoiceProvider,
+  FunctionCall 
+} from '../base-types';
+import { 
+  createPcmBlobForGemini, 
+  decodeAudioData, 
+  PCM_SAMPLE_RATE, 
+  OUTPUT_SAMPLE_RATE, 
+  base64ToUint8Array 
+} from '../audio-utils';
+import { toGeminiTools } from '../tool-adapter';
 
 // Model configuration with fallback
-const PRIMARY_MODEL = 'gemini-2.5-flash-native-audio-latest';
+const PRIMARY_MODEL = 'gemini-2.5-flash-preview-native-audio-dialog';
 const FALLBACK_MODEL = 'gemini-2.0-flash-exp';
 
-// Infer the session type from the connect method since it's not exported directly
+// Infer the session type from the connect method
 type LiveSession = Awaited<ReturnType<InstanceType<typeof GoogleGenAI>['live']['connect']>>;
 
 /**
- * GeminiVoiceAgent - A reusable client for Google's Gemini Multimodal Live API
- * 
- * This class handles:
- * - WebSocket connection to Gemini Live API
- * - Real-time audio input from microphone
- * - Audio output playback with interruption handling
- * - Tool/function calling
- * - Transcription events
+ * GeminiVoiceAgent - Google's Gemini Multimodal Live API implementation
  */
-export class GeminiVoiceAgent {
+export class GeminiVoiceAgent implements IVoiceAgent {
+  public readonly provider: VoiceProvider = 'gemini';
+  
   private ai: GoogleGenAI | null = null;
   private sessionPromise: Promise<LiveSession> | null = null;
   private inputAudioContext: AudioContext | null = null;
@@ -37,9 +49,7 @@ export class GeminiVoiceAgent {
   // Track which model is being used
   private currentModel: string = PRIMARY_MODEL;
 
-  constructor() {
-    // Client initialized in connect()
-  }
+  constructor() {}
   
   /**
    * Get the currently active model name
@@ -51,7 +61,7 @@ export class GeminiVoiceAgent {
   /**
    * Connect to the Gemini Live API and start the audio pipeline
    */
-  public async connect(config: AgentConfig, callbacks: AgentCallbacks) {
+  public async connect(config: VoiceAgentConfig, callbacks: VoiceAgentCallbacks): Promise<void> {
     // Initialize the Gemini client
     this.ai = new GoogleGenAI({ apiKey: config.apiKey });
 
@@ -69,28 +79,27 @@ export class GeminiVoiceAgent {
     // Request microphone access
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-    // Build tools configuration if provided
+    // Convert tools to Gemini format
     const toolsConfig = config.tools && config.tools.length > 0 
-      ? [{ functionDeclarations: config.tools }] 
+      ? [{ functionDeclarations: toGeminiTools(config.tools) }] 
       : undefined;
 
-    // Determine which model to use (config override or default primary model)
+    // Determine which model to use
     const modelToUse = config.model || PRIMARY_MODEL;
     
     // Try to connect with primary model, fall back if needed
     try {
       await this.connectToModel(modelToUse, config, callbacks, stream, toolsConfig);
       this.currentModel = modelToUse;
-      console.log(`✓ Connected using model: ${this.currentModel}`);
+      console.log(`✓ Gemini connected using model: ${this.currentModel}`);
     } catch (primaryError) {
       console.warn(`⚠ Failed to connect with ${modelToUse}, trying fallback model ${FALLBACK_MODEL}...`, primaryError);
       
-      // Only try fallback if we're not already using it
       if (modelToUse !== FALLBACK_MODEL) {
         try {
           await this.connectToModel(FALLBACK_MODEL, config, callbacks, stream, toolsConfig);
           this.currentModel = FALLBACK_MODEL;
-          console.log(`✓ Connected using fallback model: ${this.currentModel}`);
+          console.log(`✓ Gemini connected using fallback model: ${this.currentModel}`);
         } catch (fallbackError) {
           console.error('✗ Both primary and fallback models failed:', fallbackError);
           throw new Error(`Failed to connect to Gemini Live API. Primary (${modelToUse}) and fallback (${FALLBACK_MODEL}) models both failed.`);
@@ -101,14 +110,10 @@ export class GeminiVoiceAgent {
     }
   }
 
-  /**
-   * Helper method to connect to a specific model
-   * Returns a promise that resolves when connected or rejects on error
-   */
   private connectToModel(
     model: string,
-    config: AgentConfig,
-    callbacks: AgentCallbacks,
+    config: VoiceAgentConfig,
+    callbacks: VoiceAgentCallbacks,
     stream: MediaStream,
     toolsConfig: any
   ): Promise<void> {
@@ -116,15 +121,14 @@ export class GeminiVoiceAgent {
       let connectionTimeout: ReturnType<typeof setTimeout>;
       let hasResolved = false;
       
-      // Set a timeout for connection
       connectionTimeout = setTimeout(() => {
         if (!hasResolved) {
           hasResolved = true;
           reject(new Error(`Connection timeout for model ${model}`));
         }
-      }, 10000); // 10 second timeout
+      }, 10000);
       
-      console.log(`Attempting to connect to model: ${model}`);
+      console.log(`Gemini: Attempting to connect to model: ${model}`);
       
       this.sessionPromise = this.ai!.live.connect({
         model,
@@ -141,10 +145,17 @@ export class GeminiVoiceAgent {
           onmessage: async (message: LiveServerMessage) => {
             // Handle Tool Calls
             if (message.toolCall && message.toolCall.functionCalls && callbacks.onToolCall) {
-              console.log('Tool call received:', message.toolCall);
+              console.log('Gemini tool call received:', message.toolCall);
               for (const fc of message.toolCall.functionCalls) {
                 try {
-                  const result = await callbacks.onToolCall(fc);
+                  // Convert to our generic FunctionCall format
+                  const genericFc: FunctionCall = {
+                    id: fc.id,
+                    name: fc.name || '',
+                    args: (fc.args || {}) as Record<string, unknown>,
+                  };
+                  
+                  const result = await callbacks.onToolCall(genericFc);
                   
                   this.sessionPromise?.then((session) => {
                     session.sendToolResponse({
@@ -177,24 +188,22 @@ export class GeminiVoiceAgent {
               this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
               
               try {
-                 const bytes = base64ToUint8Array(base64Audio);
-                 const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
-                 
-                 const source = this.outputAudioContext.createBufferSource();
-                 source.buffer = audioBuffer;
-                 source.connect(this.outputNode!);
-                 
-                 source.addEventListener('ended', () => {
-                   this.activeSources.delete(source);
-                 });
+                const bytes = base64ToUint8Array(base64Audio);
+                const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
+                
+                const source = this.outputAudioContext.createBufferSource();
+                source.buffer = audioBuffer;
+                source.connect(this.outputNode!);
+                
+                source.addEventListener('ended', () => {
+                  this.activeSources.delete(source);
+                });
 
-                 source.start(this.nextStartTime);
-                 this.nextStartTime += audioBuffer.duration;
-                 this.activeSources.add(source);
-                 
-                 // Callback for visualizer
-                 callbacks.onAudioData(audioBuffer);
-
+                source.start(this.nextStartTime);
+                this.nextStartTime += audioBuffer.duration;
+                this.activeSources.add(source);
+                
+                callbacks.onAudioData(audioBuffer);
               } catch (e) {
                 console.error("Error decoding audio", e);
               }
@@ -208,27 +217,27 @@ export class GeminiVoiceAgent {
 
             // Handle Transcription
             if (message.serverContent?.outputTranscription?.text) {
-               this.currentOutputTranscription += message.serverContent.outputTranscription.text;
+              this.currentOutputTranscription += message.serverContent.outputTranscription.text;
             }
             if (message.serverContent?.inputTranscription?.text) {
-               this.currentInputTranscription += message.serverContent.inputTranscription.text;
+              this.currentInputTranscription += message.serverContent.inputTranscription.text;
             }
             
             if (message.serverContent?.turnComplete) {
-               if (callbacks.onTranscription) {
-                 callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
-               }
-               this.currentInputTranscription = '';
-               this.currentOutputTranscription = '';
+              if (callbacks.onTranscription) {
+                callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
+              }
+              this.currentInputTranscription = '';
+              this.currentOutputTranscription = '';
             }
           },
           onclose: (e) => {
-            console.log('Session Closed');
+            console.log('Gemini Session Closed');
             callbacks.onClose(e);
             this.cleanup();
           },
           onerror: (e) => {
-            console.error('Session Error', e);
+            console.error('Gemini Session Error', e);
             if (!hasResolved) {
               hasResolved = true;
               clearTimeout(connectionTimeout);
@@ -256,7 +265,7 @@ export class GeminiVoiceAgent {
     });
   }
 
-  private setupAudioInput(stream: MediaStream) {
+  private setupAudioInput(stream: MediaStream): void {
     if (!this.inputAudioContext) return;
     
     this.inputSource = this.inputAudioContext.createMediaStreamSource(stream);
@@ -264,10 +273,10 @@ export class GeminiVoiceAgent {
     
     this.processor.onaudioprocess = (e) => {
       const inputData = e.inputBuffer.getChannelData(0);
-      const pcmBlob = createPcmBlob(inputData);
+      const pcmBlob = createPcmBlobForGemini(inputData);
       
       this.sessionPromise?.then((session) => {
-        session.sendRealtimeInput({ media: pcmBlob });
+        session.sendRealtimeInput({ media: pcmBlob as any });
       });
     };
 
@@ -275,28 +284,28 @@ export class GeminiVoiceAgent {
     this.processor.connect(this.inputAudioContext.destination);
   }
 
-  private stopAllAudio() {
+  private stopAllAudio(): void {
     this.activeSources.forEach(source => {
       try { source.stop(); } catch(e) {}
     });
     this.activeSources.clear();
     this.nextStartTime = 0;
     if (this.outputAudioContext) {
-        this.nextStartTime = this.outputAudioContext.currentTime;
+      this.nextStartTime = this.outputAudioContext.currentTime;
     }
   }
 
   /**
    * Disconnect from the Gemini Live API and clean up resources
    */
-  public async disconnect() {
+  public async disconnect(): Promise<void> {
     if (this.sessionPromise) {
       this.sessionPromise = null;
     }
     this.cleanup();
   }
 
-  private cleanup() {
+  private cleanup(): void {
     this.processor?.disconnect();
     this.inputSource?.disconnect();
     this.inputAudioContext?.close();
@@ -305,4 +314,3 @@ export class GeminiVoiceAgent {
     this.sessionPromise = null;
   }
 }
-

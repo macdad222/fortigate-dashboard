@@ -1,4 +1,4 @@
-import { FunctionDeclaration, Type } from '@google/genai';
+import { ToolDeclaration } from './base-types';
 import type { 
   DashboardData, 
   TrendData,
@@ -16,14 +16,14 @@ import type {
 } from '@/lib/types';
 
 /**
- * Tool declarations for the voice agent to query FortiGate dashboard data
+ * Provider-agnostic tool declarations for the voice agent to query FortiGate dashboard data
  */
-export const voiceAgentTools: FunctionDeclaration[] = [
+export const voiceAgentTools: ToolDeclaration[] = [
   {
     name: 'get_system_status',
     description: 'Get the current FortiGate system status including CPU usage, memory usage, disk usage, uptime, hostname, and firmware version. Use this when the user asks about system health, resource usage, or general status.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },
@@ -32,10 +32,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_sdwan_health',
     description: 'Get SD-WAN health metrics for all WAN interfaces including latency (in milliseconds), jitter, packet loss percentage, and connection status. Use this when the user asks about internet connection quality, WAN performance, or SD-WAN status.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         interface_name: {
-          type: Type.STRING,
+          type: 'string',
           description: 'Optional: Filter by specific interface name (e.g., "FiberInternet", "Starlink", "SpectrumInternet")',
         },
       },
@@ -46,10 +46,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_bandwidth_stats',
     description: 'Get current bandwidth/throughput statistics for network interfaces. Use this when the user asks about network speed, data transfer rates, or bandwidth usage.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         interface_name: {
-          type: Type.STRING,
+          type: 'string',
           description: 'Optional: Filter by specific interface name',
         },
       },
@@ -60,7 +60,7 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_current_speeds',
     description: 'Get the current download and upload speeds from the network bandwidth chart. Use this when the user asks about current internet speed, how fast the connection is, download speed, or upload speed.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },
@@ -69,7 +69,7 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_client_count',
     description: 'Get the count of connected clients - both WiFi clients and devices connected to the switch. Use this when the user asks how many devices are connected to the network.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },
@@ -78,10 +78,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_wifi_clients',
     description: 'Get detailed information about connected WiFi clients including their IP address, hostname, signal strength, and which SSID they are connected to. Use this when the user asks about WiFi devices or wireless connections.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         ssid: {
-          type: Type.STRING,
+          type: 'string',
           description: 'Optional: Filter by specific SSID/network name',
         },
       },
@@ -92,7 +92,7 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_switch_clients',
     description: 'Get detailed information about devices connected to the FortiSwitch via ethernet cables, including port information and VLAN assignment. Use this when the user asks about wired/ethernet connected devices.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },
@@ -101,7 +101,7 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_security_stats',
     description: 'Get security statistics including threats blocked, intrusions detected, malware blocked, and sites blocked. Also reports on which security features are enabled (IPS, antivirus, web filter, app control). Use this when the user asks about security, threats, or protection status.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },
@@ -110,10 +110,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_recent_threats',
     description: 'Get recent security threat events including the type, severity, source/destination IPs, and action taken. Use this when the user asks about recent attacks, blocked threats, or security incidents.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         severity: {
-          type: Type.STRING,
+          type: 'string',
           description: 'Optional: Filter by severity level (critical, high, medium, low, info)',
         },
       },
@@ -124,10 +124,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_top_devices',
     description: 'Get the top devices by bandwidth consumption, showing which devices are using the most network resources. Use this when the user asks about bandwidth hogs or which devices are using the most data.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         limit: {
-          type: Type.NUMBER,
+          type: 'number',
           description: 'Optional: Number of top devices to return (default: 5)',
         },
       },
@@ -138,10 +138,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'get_top_applications',
     description: 'Get the top applications by bandwidth usage, showing which apps and services are consuming the most bandwidth. Use this when the user asks about what applications are using the network.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         limit: {
-          type: Type.NUMBER,
+          type: 'number',
           description: 'Optional: Number of top applications to return (default: 5)',
         },
       },
@@ -152,10 +152,10 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'change_time_range',
     description: 'Change the dashboard time range for historical charts. Use this when the user wants to see data from a different time period.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
         range: {
-          type: Type.STRING,
+          type: 'string',
           description: 'Time range to display. Options: "1h" (last hour), "6h" (last 6 hours), "24h" (last 24 hours), "7d" (last 7 days), "30d" (last 30 days)',
         },
       },
@@ -166,7 +166,7 @@ export const voiceAgentTools: FunctionDeclaration[] = [
     name: 'refresh_dashboard',
     description: 'Refresh all dashboard data immediately. Use this when the user asks to refresh or update the display.',
     parameters: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {},
       required: [],
     },

@@ -3,8 +3,14 @@
 import { useRef, useEffect } from 'react';
 import { X, Trash2, AlertCircle } from 'lucide-react';
 import { AudioVisualizer } from './AudioVisualizer';
-import { ConnectionState } from '@/lib/voice-agent';
+import { ConnectionState, VoiceProvider } from '@/lib/voice-agent';
 import type { TranscriptEntry } from '@/lib/voice-agent/useVoiceAgent';
+
+const PROVIDER_LABELS: Record<VoiceProvider, string> = {
+  gemini: 'Gemini',
+  grok: 'Grok',
+  openai: 'OpenAI',
+};
 
 interface VoiceAgentPanelProps {
   isOpen: boolean;
@@ -13,6 +19,8 @@ interface VoiceAgentPanelProps {
   transcript: TranscriptEntry[];
   currentAudioBuffer: AudioBuffer | null;
   error: string | null;
+  activeProvider?: VoiceProvider | null;
+  activeModel?: string | null;
   onClearTranscript: () => void;
 }
 
@@ -26,6 +34,8 @@ export function VoiceAgentPanel({
   transcript,
   currentAudioBuffer,
   error,
+  activeProvider,
+  activeModel,
   onClearTranscript,
 }: VoiceAgentPanelProps) {
   const transcriptEndRef = useRef<HTMLDivElement>(null);

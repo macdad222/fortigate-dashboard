@@ -18,11 +18,36 @@ import {
 } from 'lucide-react';
 
 type Step = 'welcome' | 'fortigate' | 'voice' | 'security' | 'complete';
+type VoiceProvider = 'gemini' | 'grok' | 'openai';
+
+const PROVIDER_INFO: Record<VoiceProvider, { name: string; description: string; keyUrl: string; keyLabel: string }> = {
+  gemini: { 
+    name: 'Google Gemini', 
+    description: 'Gemini Multimodal Live API',
+    keyUrl: 'https://aistudio.google.com/app/apikey',
+    keyLabel: 'Google AI Studio',
+  },
+  grok: { 
+    name: 'xAI Grok', 
+    description: 'Grok Realtime Voice API',
+    keyUrl: 'https://console.x.ai/',
+    keyLabel: 'xAI Console',
+  },
+  openai: { 
+    name: 'OpenAI', 
+    description: 'OpenAI Realtime API',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    keyLabel: 'OpenAI Platform',
+  },
+};
 
 interface SetupData {
   fortigateHost: string;
   fortigateApiKey: string;
+  voiceProvider: VoiceProvider;
   geminiApiKey: string;
+  grokApiKey: string;
+  openaiApiKey: string;
   enableVoiceAgent: boolean;
   enableAuth: boolean;
   adminUsername: string;
@@ -43,16 +68,40 @@ export default function SetupPage() {
   const [geminiStatus, setGeminiStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [geminiInfo, setGeminiInfo] = useState<{ modelsAvailable?: number } | null>(null);
 
+  const [showGrokKey, setShowGrokKey] = useState(false);
+  const [showOpenAIKey, setShowOpenAIKey] = useState(false);
+
   const [data, setData] = useState<SetupData>({
     fortigateHost: '',
     fortigateApiKey: '',
+    voiceProvider: 'gemini',
     geminiApiKey: '',
+    grokApiKey: '',
+    openaiApiKey: '',
     enableVoiceAgent: true,
     enableAuth: true,
     adminUsername: 'admin',
     adminPassword: '',
     confirmPassword: '',
   });
+
+  // Get the current API key for the selected provider
+  const getCurrentApiKey = (): string => {
+    switch (data.voiceProvider) {
+      case 'gemini': return data.geminiApiKey;
+      case 'grok': return data.grokApiKey;
+      case 'openai': return data.openaiApiKey;
+    }
+  };
+
+  // Update the API key for the selected provider
+  const setCurrentApiKey = (key: string) => {
+    switch (data.voiceProvider) {
+      case 'gemini': updateData({ geminiApiKey: key }); break;
+      case 'grok': updateData({ grokApiKey: key }); break;
+      case 'openai': updateData({ openaiApiKey: key }); break;
+    }
+  };
 
   const steps: Step[] = ['welcome', 'fortigate', 'voice', 'security', 'complete'];
   const stepIndex = steps.indexOf(currentStep);
@@ -96,9 +145,10 @@ export default function SetupPage() {
     }
   };
 
-  const testGeminiKey = async () => {
-    if (!data.geminiApiKey) {
-      setError('Please enter your Gemini API key');
+  const testVoiceApiKey = async () => {
+    const currentKey = getCurrentApiKey();
+    if (!currentKey) {
+      setError(`Please enter your ${PROVIDER_INFO[data.voiceProvider].name} API key`);
       return;
     }
 
@@ -106,11 +156,12 @@ export default function SetupPage() {
     setError('');
 
     try {
-      const response = await fetch('/api/settings/test-gemini', {
+      const response = await fetch('/api/settings/test-voice-key', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: data.geminiApiKey,
+          provider: data.voiceProvider,
+          apiKey: currentKey,
         }),
       });
 
@@ -208,7 +259,10 @@ export default function SetupPage() {
         body: JSON.stringify({
           fortigateHost: data.fortigateHost,
           fortigateApiKey: data.fortigateApiKey,
+          voiceProvider: data.voiceProvider,
           geminiApiKey: data.geminiApiKey,
+          grokApiKey: data.grokApiKey,
+          openaiApiKey: data.openaiApiKey,
           enableVoiceAgent: data.enableVoiceAgent,
           enableAuth: data.enableAuth,
           adminUsername: data.enableAuth ? data.adminUsername : undefined,
@@ -411,20 +465,54 @@ export default function SetupPage() {
 
                 {data.enableVoiceAgent && (
                   <>
+                    {/* Provider Selection */}
+                    <div>
+                      <label className="block text-sm font-medium text-slate-300 mb-3">
+                        Select Voice AI Provider
+                      </label>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {(Object.keys(PROVIDER_INFO) as VoiceProvider[]).map((provider) => {
+                          const info = PROVIDER_INFO[provider];
+                          const isSelected = data.voiceProvider === provider;
+                          return (
+                            <button
+                              key={provider}
+                              type="button"
+                              onClick={() => {
+                                updateData({ voiceProvider: provider });
+                                setGeminiStatus('idle');
+                              }}
+                              className={`p-4 rounded-lg border-2 text-left transition-all ${
+                                isSelected
+                                  ? 'border-cyber-green bg-cyber-green/10'
+                                  : 'border-slate-700 bg-slate-800/50 hover:border-slate-600'
+                              }`}
+                            >
+                              <p className={`font-medium ${isSelected ? 'text-cyber-green' : 'text-white'}`}>
+                                {info.name}
+                              </p>
+                              <p className="text-xs text-slate-400 mt-1">{info.description}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* API Key Input for Selected Provider */}
                     <div>
                       <label className="block text-sm font-medium text-slate-300 mb-2">
-                        Google Gemini API Key
+                        {PROVIDER_INFO[data.voiceProvider].name} API Key
                       </label>
                       <div className="relative">
                         <input
                           type={showGeminiKey ? 'text' : 'password'}
-                          value={data.geminiApiKey}
+                          value={getCurrentApiKey()}
                           onChange={(e) => {
-                            updateData({ geminiApiKey: e.target.value });
+                            setCurrentApiKey(e.target.value);
                             setGeminiStatus('idle');
                           }}
                           className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 pr-12"
-                          placeholder="Enter your Gemini API key"
+                          placeholder={`Enter your ${PROVIDER_INFO[data.voiceProvider].name} API key`}
                         />
                         <button
                           type="button"
@@ -437,19 +525,19 @@ export default function SetupPage() {
                       <p className="text-xs text-slate-500 mt-1">
                         Get your API key from{' '}
                         <a
-                          href="https://aistudio.google.com/app/apikey"
+                          href={PROVIDER_INFO[data.voiceProvider].keyUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-cyber-cyan hover:underline"
                         >
-                          Google AI Studio
+                          {PROVIDER_INFO[data.voiceProvider].keyLabel}
                         </a>
                       </p>
                     </div>
 
                     <button
-                      onClick={testGeminiKey}
-                      disabled={geminiStatus === 'testing' || !data.geminiApiKey}
+                      onClick={testVoiceApiKey}
+                      disabled={geminiStatus === 'testing' || !getCurrentApiKey()}
                       className="w-full py-3 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                       {geminiStatus === 'testing' ? (
@@ -472,7 +560,8 @@ export default function SetupPage() {
                           <span className="font-medium">API Key Valid</span>
                         </div>
                         <p className="text-sm text-slate-300">
-                          Your Gemini API key is working. {geminiInfo.modelsAvailable} models available.
+                          Your {PROVIDER_INFO[data.voiceProvider].name} API key is working.
+                          {geminiInfo.modelsAvailable && ` ${geminiInfo.modelsAvailable} models available.`}
                         </p>
                       </div>
                     )}
@@ -485,6 +574,10 @@ export default function SetupPage() {
                         </div>
                       </div>
                     )}
+
+                    <p className="text-xs text-slate-500">
+                      You can configure additional providers later in Settings.
+                    </p>
                   </>
                 )}
               </div>

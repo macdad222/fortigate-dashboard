@@ -21,6 +21,8 @@ export async function GET() {
       ...settings,
       fortigateApiKey: settings.fortigateApiKey ? '••••••••' : '',
       geminiApiKey: settings.geminiApiKey ? '••••••••' : '',
+      grokApiKey: settings.grokApiKey ? '••••••••' : '',
+      openaiApiKey: settings.openaiApiKey ? '••••••••' : '',
     };
 
     return NextResponse.json(maskedSettings);
@@ -60,6 +62,12 @@ export async function POST(request: NextRequest) {
     }
     if (updates.geminiApiKey === '••••••••') {
       delete updates.geminiApiKey;
+    }
+    if (updates.grokApiKey === '••••••••') {
+      delete updates.grokApiKey;
+    }
+    if (updates.openaiApiKey === '••••••••') {
+      delete updates.openaiApiKey;
     }
 
     saveSettings(updates);

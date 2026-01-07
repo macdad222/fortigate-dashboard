@@ -1,8 +1,15 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { FunctionCall } from '@google/genai';
-import { GeminiVoiceAgent, ConnectionState, AgentConfig, AgentCallbacks } from './index';
+import { 
+  VoiceProvider, 
+  ConnectionState, 
+  VoiceAgentConfig, 
+  VoiceAgentCallbacks,
+  IVoiceAgent,
+  FunctionCall,
+} from './base-types';
+import { createVoiceAgent, DEFAULT_VOICES } from './providers';
 import { voiceAgentTools, executeToolCall, ToolHandlers } from './tools';
 import type { DashboardData, TrendData, TimeRange } from '@/lib/types';
 
@@ -26,26 +33,61 @@ export interface VoiceAgentState {
   transcript: TranscriptEntry[];
   currentAudioBuffer: AudioBuffer | null;
   error: string | null;
+  activeProvider: VoiceProvider | null;
+  activeModel: string | null;
 }
 
 /**
  * Voice agent actions
  */
 export interface VoiceAgentActions {
-  connect: () => Promise<void>;
+  connect: (provider?: VoiceProvider) => Promise<void>;
   disconnect: () => Promise<void>;
-  toggle: () => Promise<void>;
+  toggle: (provider?: VoiceProvider) => Promise<void>;
   clearTranscript: () => void;
+}
+
+/**
+ * API keys for each provider
+ */
+export interface ProviderApiKeys {
+  gemini?: string;
+  grok?: string;
+  openai?: string;
 }
 
 /**
  * Props for the useVoiceAgent hook
  */
 export interface UseVoiceAgentProps {
-  apiKey: string;
+  /**
+   * API keys for each provider
+   */
+  apiKeys: ProviderApiKeys;
+  
+  /**
+   * Default provider to use (defaults to 'gemini')
+   */
+  defaultProvider?: VoiceProvider;
+  
+  /**
+   * Function to get current dashboard data
+   */
   getDashboardData: () => DashboardData | null;
+  
+  /**
+   * Function to get trend/history data
+   */
   getTrendData: () => TrendData | null;
+  
+  /**
+   * Callback when time range should change
+   */
   onTimeRangeChange?: (range: TimeRange) => void;
+  
+  /**
+   * Callback when dashboard should refresh
+   */
   onRefreshRequest?: () => void;
 }
 
@@ -120,10 +162,11 @@ You're a knowledgeable but friendly network assistant. Think of yourself as a he
 You have access to tools that query real-time dashboard data. Use them to provide accurate, current information with intelligent interpretation.`;
 
 /**
- * React hook for managing the Gemini Voice Agent
+ * React hook for managing multi-provider Voice Agent
  */
 export function useVoiceAgent({
-  apiKey,
+  apiKeys,
+  defaultProvider = 'gemini',
   getDashboardData,
   getTrendData,
   onTimeRangeChange,
@@ -133,8 +176,10 @@ export function useVoiceAgent({
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
   const [currentAudioBuffer, setCurrentAudioBuffer] = useState<AudioBuffer | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activeProvider, setActiveProvider] = useState<VoiceProvider | null>(null);
+  const [activeModel, setActiveModel] = useState<string | null>(null);
 
-  const agentRef = useRef<GeminiVoiceAgent | null>(null);
+  const agentRef = useRef<IVoiceAgent | null>(null);
   const toolHandlersRef = useRef<ToolHandlers>({
     getDashboardData,
     getTrendData,
@@ -182,7 +227,7 @@ export function useVoiceAgent({
     try {
       const result = executeToolCall(
         fc.name,
-        (fc.args || {}) as Record<string, unknown>,
+        fc.args || {},
         toolHandlersRef.current
       );
       console.log('Tool result:', result);
@@ -194,46 +239,62 @@ export function useVoiceAgent({
   }, []);
 
   /**
-   * Connect to the voice agent
+   * Get the API key for a provider
    */
-  const connect = useCallback(async () => {
+  const getApiKey = useCallback((provider: VoiceProvider): string | undefined => {
+    return apiKeys[provider];
+  }, [apiKeys]);
+
+  /**
+   * Connect to the voice agent with the specified provider
+   */
+  const connect = useCallback(async (provider: VoiceProvider = defaultProvider) => {
+    const apiKey = getApiKey(provider);
+    
     if (!apiKey) {
-      setError('Gemini API key is not configured');
+      setError(`No API key configured for ${provider}`);
       setConnectionState(ConnectionState.ERROR);
       return;
     }
 
+    // Disconnect existing agent if any
     if (agentRef.current) {
       await agentRef.current.disconnect();
     }
 
     setConnectionState(ConnectionState.CONNECTING);
     setError(null);
+    setActiveProvider(provider);
 
-    const agent = new GeminiVoiceAgent();
+    // Create the appropriate agent for this provider
+    const agent = createVoiceAgent(provider);
     agentRef.current = agent;
 
-    const config: AgentConfig = {
+    const config: VoiceAgentConfig = {
       apiKey,
       systemInstruction: SYSTEM_INSTRUCTION,
-      voiceName: 'Kore',
+      voiceName: DEFAULT_VOICES[provider],
       tools: voiceAgentTools,
     };
 
-    const callbacks: AgentCallbacks = {
+    const callbacks: VoiceAgentCallbacks = {
       onOpen: () => {
-        console.log('Voice agent connected');
+        console.log(`Voice agent connected (${provider})`);
         setConnectionState(ConnectionState.CONNECTED);
+        setActiveModel(agent.getActiveModel());
         setError(null);
       },
       onClose: () => {
         console.log('Voice agent disconnected');
         setConnectionState(ConnectionState.DISCONNECTED);
+        setActiveProvider(null);
+        setActiveModel(null);
         agentRef.current = null;
       },
       onError: (e) => {
         console.error('Voice agent error:', e);
-        setError(e.message || 'Connection error');
+        const message = e instanceof Error ? e.message : 'Connection error';
+        setError(message);
         setConnectionState(ConnectionState.ERROR);
       },
       onAudioData: (buffer) => {
@@ -252,9 +313,11 @@ export function useVoiceAgent({
       console.error('Failed to connect:', err);
       setError(err instanceof Error ? err.message : 'Failed to connect');
       setConnectionState(ConnectionState.ERROR);
+      setActiveProvider(null);
+      setActiveModel(null);
       agentRef.current = null;
     }
-  }, [apiKey, handleToolCall, addTranscriptEntry]);
+  }, [defaultProvider, getApiKey, handleToolCall, addTranscriptEntry]);
 
   /**
    * Disconnect from the voice agent
@@ -266,18 +329,20 @@ export function useVoiceAgent({
     }
     setConnectionState(ConnectionState.DISCONNECTED);
     setCurrentAudioBuffer(null);
+    setActiveProvider(null);
+    setActiveModel(null);
   }, []);
 
   /**
    * Toggle connection state
    */
-  const toggle = useCallback(async () => {
+  const toggle = useCallback(async (provider?: VoiceProvider) => {
     if (connectionState === ConnectionState.CONNECTED) {
       await disconnect();
     } else if (connectionState === ConnectionState.DISCONNECTED || connectionState === ConnectionState.ERROR) {
-      await connect();
+      await connect(provider || defaultProvider);
     }
-  }, [connectionState, connect, disconnect]);
+  }, [connectionState, connect, disconnect, defaultProvider]);
 
   /**
    * Clear transcript history
@@ -302,6 +367,8 @@ export function useVoiceAgent({
     transcript,
     currentAudioBuffer,
     error,
+    activeProvider,
+    activeModel,
   };
 
   const actions: VoiceAgentActions = {
@@ -313,4 +380,3 @@ export function useVoiceAgent({
 
   return [state, actions];
 }
-
