@@ -37,41 +37,38 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If auth is enabled, require admin credentials
-    if (enableAuth && (!adminUsername || !adminPassword)) {
+    // Always require admin credentials (auth is mandatory)
+    if (!adminUsername || !adminPassword) {
       return NextResponse.json(
-        { error: 'Admin username and password are required when authentication is enabled' },
+        { error: 'Admin username and password are required' },
         { status: 400 }
       );
     }
 
-    // Create admin user if auth is enabled
-    let user = null;
-    if (enableAuth) {
-      // Check if admin already exists
-      if (hasAdminUser()) {
-        return NextResponse.json(
-          { error: 'An admin user already exists' },
-          { status: 400 }
-        );
-      }
-
-      user = createUser(adminUsername, adminPassword, 'admin');
-      if (!user) {
-        return NextResponse.json(
-          { error: 'Failed to create admin user. Username may already exist.' },
-          { status: 400 }
-        );
-      }
+    // Check if admin already exists
+    if (hasAdminUser()) {
+      return NextResponse.json(
+        { error: 'An admin user already exists' },
+        { status: 400 }
+      );
     }
 
-    // Save settings
+    // Create admin user (always required)
+    const user = createUser(adminUsername, adminPassword, 'admin');
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Failed to create admin user. Username may already exist.' },
+        { status: 400 }
+      );
+    }
+
+    // Save settings (auth is always enabled)
     const settings: Partial<AppSettings> = {
       fortigateHost,
       fortigateApiKey,
       geminiApiKey: geminiApiKey || '',
       enableVoiceAgent: enableVoiceAgent !== false,
-      enableAuth: enableAuth !== false,
+      enableAuth: true, // Authentication is always required
       enableHttps: false, // Will be configured separately
       setupComplete: true,
     };

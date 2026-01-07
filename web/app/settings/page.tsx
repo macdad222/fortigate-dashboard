@@ -403,36 +403,18 @@ export default function SettingsPage() {
             </div>
 
             <div className="space-y-4">
-              <div className="flex items-center justify-between p-4 bg-slate-800/50 border border-slate-700 rounded-lg">
-                <div>
-                  <p className="font-medium text-white">Require Authentication</p>
-                  <p className="text-sm text-slate-400">Require login to access the dashboard</p>
+              <div className="p-4 bg-cyber-green/10 border border-cyber-green/30 rounded-lg">
+                <div className="flex items-center gap-2 text-cyber-green mb-1">
+                  <Shield className="w-5 h-5" />
+                  <span className="font-medium">Authentication Enabled</span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.enableAuth}
-                    onChange={(e) => updateSettings({ enableAuth: e.target.checked })}
-                    className="sr-only peer"
-                  />
-                  <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyber-green"></div>
-                </label>
+                <p className="text-sm text-slate-300">
+                  Login is required to access the dashboard.
+                </p>
               </div>
 
-              {!settings.enableAuth && (
-                <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg">
-                  <div className="flex items-center gap-2 text-amber-500 mb-1">
-                    <AlertCircle className="w-5 h-5" />
-                    <span className="font-medium">Warning</span>
-                  </div>
-                  <p className="text-sm text-slate-300">
-                    Disabling authentication will allow anyone with network access to view your dashboard.
-                  </p>
-                </div>
-              )}
-
               {/* Change Password Section */}
-              {settings.enableAuth && (
+              {(
                 <div className="mt-6 pt-6 border-t border-slate-700">
                   <h3 className="text-md font-medium text-white mb-4">Change Password</h3>
                   

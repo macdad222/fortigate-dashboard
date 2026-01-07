@@ -2,6 +2,10 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { createPcmBlob, decodeAudioData, PCM_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, base64ToUint8Array } from './audio-utils';
 import { AgentConfig, AgentCallbacks } from './types';
 
+// Model configuration with fallback
+const PRIMARY_MODEL = 'gemini-2.5-flash-native-audio-latest';
+const FALLBACK_MODEL = 'gemini-2.0-flash-exp';
+
 // Infer the session type from the connect method since it's not exported directly
 type LiveSession = Awaited<ReturnType<InstanceType<typeof GoogleGenAI>['live']['connect']>>;
 
@@ -29,9 +33,19 @@ export class GeminiVoiceAgent {
   // Transcription state
   private currentInputTranscription = '';
   private currentOutputTranscription = '';
+  
+  // Track which model is being used
+  private currentModel: string = PRIMARY_MODEL;
 
   constructor() {
     // Client initialized in connect()
+  }
+  
+  /**
+   * Get the currently active model name
+   */
+  public getActiveModel(): string {
+    return this.currentModel;
   }
 
   /**
@@ -60,124 +74,185 @@ export class GeminiVoiceAgent {
       ? [{ functionDeclarations: config.tools }] 
       : undefined;
 
-    // Connect to Gemini Live API
-    this.sessionPromise = this.ai.live.connect({
-      model: config.model || 'gemini-2.0-flash-exp',
-      callbacks: {
-        onopen: () => {
-          console.log('Gemini Live API Connected');
-          this.setupAudioInput(stream);
-          callbacks.onOpen();
-        },
-        onmessage: async (message: LiveServerMessage) => {
-          // Handle Tool Calls
-          if (message.toolCall && message.toolCall.functionCalls && callbacks.onToolCall) {
-            console.log('Tool call received:', message.toolCall);
-            for (const fc of message.toolCall.functionCalls) {
-              try {
-                const result = await callbacks.onToolCall(fc);
-                
-                this.sessionPromise?.then((session) => {
-                  session.sendToolResponse({
-                    functionResponses: {
-                      id: fc.id,
-                      name: fc.name,
-                      response: { result },
-                    },
+    // Determine which model to use (config override or default primary model)
+    const modelToUse = config.model || PRIMARY_MODEL;
+    
+    // Try to connect with primary model, fall back if needed
+    try {
+      await this.connectToModel(modelToUse, config, callbacks, stream, toolsConfig);
+      this.currentModel = modelToUse;
+      console.log(`✓ Connected using model: ${this.currentModel}`);
+    } catch (primaryError) {
+      console.warn(`⚠ Failed to connect with ${modelToUse}, trying fallback model ${FALLBACK_MODEL}...`, primaryError);
+      
+      // Only try fallback if we're not already using it
+      if (modelToUse !== FALLBACK_MODEL) {
+        try {
+          await this.connectToModel(FALLBACK_MODEL, config, callbacks, stream, toolsConfig);
+          this.currentModel = FALLBACK_MODEL;
+          console.log(`✓ Connected using fallback model: ${this.currentModel}`);
+        } catch (fallbackError) {
+          console.error('✗ Both primary and fallback models failed:', fallbackError);
+          throw new Error(`Failed to connect to Gemini Live API. Primary (${modelToUse}) and fallback (${FALLBACK_MODEL}) models both failed.`);
+        }
+      } else {
+        throw primaryError;
+      }
+    }
+  }
+
+  /**
+   * Helper method to connect to a specific model
+   * Returns a promise that resolves when connected or rejects on error
+   */
+  private connectToModel(
+    model: string,
+    config: AgentConfig,
+    callbacks: AgentCallbacks,
+    stream: MediaStream,
+    toolsConfig: any
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let connectionTimeout: ReturnType<typeof setTimeout>;
+      let hasResolved = false;
+      
+      // Set a timeout for connection
+      connectionTimeout = setTimeout(() => {
+        if (!hasResolved) {
+          hasResolved = true;
+          reject(new Error(`Connection timeout for model ${model}`));
+        }
+      }, 10000); // 10 second timeout
+      
+      console.log(`Attempting to connect to model: ${model}`);
+      
+      this.sessionPromise = this.ai!.live.connect({
+        model,
+        callbacks: {
+          onopen: () => {
+            if (hasResolved) return;
+            hasResolved = true;
+            clearTimeout(connectionTimeout);
+            console.log(`Gemini Live API Connected (${model})`);
+            this.setupAudioInput(stream);
+            callbacks.onOpen();
+            resolve();
+          },
+          onmessage: async (message: LiveServerMessage) => {
+            // Handle Tool Calls
+            if (message.toolCall && message.toolCall.functionCalls && callbacks.onToolCall) {
+              console.log('Tool call received:', message.toolCall);
+              for (const fc of message.toolCall.functionCalls) {
+                try {
+                  const result = await callbacks.onToolCall(fc);
+                  
+                  this.sessionPromise?.then((session) => {
+                    session.sendToolResponse({
+                      functionResponses: {
+                        id: fc.id,
+                        name: fc.name,
+                        response: { result },
+                      },
+                    });
                   });
-                });
-              } catch (error) {
-                console.error(`Error executing tool ${fc.name}:`, error);
-                this.sessionPromise?.then((session) => {
-                  session.sendToolResponse({
-                    functionResponses: {
-                      id: fc.id,
-                      name: fc.name,
-                      response: { error: String(error) },
-                    },
+                } catch (error) {
+                  console.error(`Error executing tool ${fc.name}:`, error);
+                  this.sessionPromise?.then((session) => {
+                    session.sendToolResponse({
+                      functionResponses: {
+                        id: fc.id,
+                        name: fc.name,
+                        response: { error: String(error) },
+                      },
+                    });
                   });
-                });
+                }
               }
             }
-          }
 
-          // Handle Audio Output
-          const parts = message.serverContent?.modelTurn?.parts;
-          const base64Audio = parts?.[0]?.inlineData?.data;
-          if (base64Audio && this.outputAudioContext) {
-            this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
+            // Handle Audio Output
+            const parts = message.serverContent?.modelTurn?.parts;
+            const base64Audio = parts?.[0]?.inlineData?.data;
+            if (base64Audio && this.outputAudioContext) {
+              this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
+              
+              try {
+                 const bytes = base64ToUint8Array(base64Audio);
+                 const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
+                 
+                 const source = this.outputAudioContext.createBufferSource();
+                 source.buffer = audioBuffer;
+                 source.connect(this.outputNode!);
+                 
+                 source.addEventListener('ended', () => {
+                   this.activeSources.delete(source);
+                 });
+
+                 source.start(this.nextStartTime);
+                 this.nextStartTime += audioBuffer.duration;
+                 this.activeSources.add(source);
+                 
+                 // Callback for visualizer
+                 callbacks.onAudioData(audioBuffer);
+
+              } catch (e) {
+                console.error("Error decoding audio", e);
+              }
+            }
+
+            // Handle Interruption
+            if (message.serverContent?.interrupted) {
+              this.stopAllAudio();
+              this.currentOutputTranscription = '';
+            }
+
+            // Handle Transcription
+            if (message.serverContent?.outputTranscription?.text) {
+               this.currentOutputTranscription += message.serverContent.outputTranscription.text;
+            }
+            if (message.serverContent?.inputTranscription?.text) {
+               this.currentInputTranscription += message.serverContent.inputTranscription.text;
+            }
             
-            try {
-               const bytes = base64ToUint8Array(base64Audio);
-               const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
-               
-               const source = this.outputAudioContext.createBufferSource();
-               source.buffer = audioBuffer;
-               source.connect(this.outputNode!);
-               
-               source.addEventListener('ended', () => {
-                 this.activeSources.delete(source);
-               });
-
-               source.start(this.nextStartTime);
-               this.nextStartTime += audioBuffer.duration;
-               this.activeSources.add(source);
-               
-               // Callback for visualizer
-               callbacks.onAudioData(audioBuffer);
-
-            } catch (e) {
-              console.error("Error decoding audio", e);
+            if (message.serverContent?.turnComplete) {
+               if (callbacks.onTranscription) {
+                 callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
+               }
+               this.currentInputTranscription = '';
+               this.currentOutputTranscription = '';
             }
-          }
-
-          // Handle Interruption
-          if (message.serverContent?.interrupted) {
-            this.stopAllAudio();
-            this.currentOutputTranscription = '';
-          }
-
-          // Handle Transcription
-          if (message.serverContent?.outputTranscription?.text) {
-             this.currentOutputTranscription += message.serverContent.outputTranscription.text;
-          }
-          if (message.serverContent?.inputTranscription?.text) {
-             this.currentInputTranscription += message.serverContent.inputTranscription.text;
-          }
-          
-          if (message.serverContent?.turnComplete) {
-             if (callbacks.onTranscription) {
-               callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
-             }
-             this.currentInputTranscription = '';
-             this.currentOutputTranscription = '';
+          },
+          onclose: (e) => {
+            console.log('Session Closed');
+            callbacks.onClose(e);
+            this.cleanup();
+          },
+          onerror: (e) => {
+            console.error('Session Error', e);
+            if (!hasResolved) {
+              hasResolved = true;
+              clearTimeout(connectionTimeout);
+              reject(e);
+            }
+            callbacks.onError(e);
+            this.cleanup();
           }
         },
-        onclose: (e) => {
-          console.log('Session Closed');
-          callbacks.onClose(e);
-          this.cleanup();
-        },
-        onerror: (e) => {
-          console.error('Session Error', e);
-          callbacks.onError(e);
-          this.cleanup();
+        config: {
+          responseModalities: [Modality.AUDIO],
+          tools: toolsConfig,
+          systemInstruction: config.systemInstruction,
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: config.voiceName || 'Kore'
+              }
+            }
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
         }
-      },
-      config: {
-        responseModalities: [Modality.AUDIO],
-        tools: toolsConfig,
-        systemInstruction: config.systemInstruction,
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: config.voiceName || 'Kore'
-            }
-          }
-        },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-      }
+      });
     });
   }
 

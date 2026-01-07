@@ -505,36 +505,17 @@ export default function SetupPage() {
               </div>
 
               <div className="space-y-4">
-                <div className="flex items-center justify-between p-4 bg-slate-800/50 border border-slate-700 rounded-lg">
-                  <div>
-                    <p className="font-medium text-white">Enable Authentication</p>
-                    <p className="text-sm text-slate-400">Require login to access the dashboard</p>
+                <div className="p-4 bg-cyber-green/10 border border-cyber-green/30 rounded-lg mb-4">
+                  <div className="flex items-center gap-2 text-cyber-green mb-1">
+                    <Lock className="w-5 h-5" />
+                    <span className="font-medium">Authentication Required</span>
                   </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={data.enableAuth}
-                      onChange={(e) => updateData({ enableAuth: e.target.checked })}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyber-green"></div>
-                  </label>
+                  <p className="text-sm text-slate-300">
+                    Create an admin account to protect access to your dashboard.
+                  </p>
                 </div>
 
-                {!data.enableAuth && (
-                  <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-lg">
-                    <div className="flex items-center gap-2 text-amber-500 mb-1">
-                      <AlertCircle className="w-5 h-5" />
-                      <span className="font-medium">Warning</span>
-                    </div>
-                    <p className="text-sm text-slate-300">
-                      Without authentication, anyone who can access this URL will be able to view your network data.
-                      Only disable this if you&apos;re on a trusted private network.
-                    </p>
-                  </div>
-                )}
-
-                {data.enableAuth && (
+                {(
                   <>
                     <div>
                       <label className="block text-sm font-medium text-slate-300 mb-2">
