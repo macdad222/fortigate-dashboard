@@ -148,9 +148,13 @@ export default function SettingsPage() {
         return;
       }
 
-      setSuccess('Settings saved successfully');
+      setSuccess('Settings saved successfully. Redirecting to dashboard...');
       // Refresh settings to get masked values
       await fetchSettings();
+      // Hard redirect to dashboard to ensure voice provider settings are reloaded
+      setTimeout(() => {
+        window.location.href = '/';
+      }, 1500);
     } catch (err) {
       setError('An error occurred while saving');
     } finally {
