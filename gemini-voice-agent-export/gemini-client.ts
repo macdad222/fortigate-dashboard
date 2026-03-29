@@ -1,20 +1,24 @@
+/**
+ * GeminiVoiceAgent — Standalone client for Google's Gemini 3.1 Flash Live API
+ *
+ * Handles the full audio pipeline: microphone capture, WebSocket streaming,
+ * audio playback, tool/function calling, transcription, and interruptions.
+ *
+ * Usage:
+ *   const agent = new GeminiVoiceAgent();
+ *   await agent.connect(config, callbacks);
+ *   // ... user speaks, agent responds ...
+ *   await agent.disconnect();
+ */
+
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { createPcmBlob, decodeAudioData, PCM_SAMPLE_RATE, OUTPUT_SAMPLE_RATE, base64ToUint8Array } from './audio-utils';
 import { AgentConfig, AgentCallbacks } from './types';
 
-// Infer the session type from the connect method since it's not exported directly
 type LiveSession = Awaited<ReturnType<InstanceType<typeof GoogleGenAI>['live']['connect']>>;
 
-/**
- * GeminiVoiceAgent - A reusable client for Google's Gemini Multimodal Live API
- * 
- * This class handles:
- * - WebSocket connection to Gemini Live API
- * - Real-time audio input from microphone
- * - Audio output playback with interruption handling
- * - Tool/function calling
- * - Transcription events
- */
+const DEFAULT_MODEL = 'gemini-3.1-flash-live-preview';
+
 export class GeminiVoiceAgent {
   private ai: GoogleGenAI | null = null;
   private sessionPromise: Promise<LiveSession> | null = null;
@@ -25,58 +29,71 @@ export class GeminiVoiceAgent {
   private outputNode: GainNode | null = null;
   private nextStartTime: number = 0;
   private activeSources: Set<AudioBufferSourceNode> = new Set();
-  
-  // Transcription state
+  private currentModel: string = DEFAULT_MODEL;
+
   private currentInputTranscription = '';
   private currentOutputTranscription = '';
 
-  constructor() {
-    // Client initialized in connect()
+  constructor() {}
+
+  /**
+   * Returns the model string currently in use.
+   */
+  public getActiveModel(): string {
+    return this.currentModel;
   }
 
   /**
-   * Connect to the Gemini Live API and start the audio pipeline
+   * Connect to the Gemini Live API and start the audio pipeline.
+   *
+   * 1. Initialises the SDK client with the provided API key.
+   * 2. Creates input (16 kHz) and output (24 kHz) AudioContexts.
+   * 3. Requests microphone access.
+   * 4. Opens a WebSocket session to Gemini and begins streaming audio.
    */
   public async connect(config: AgentConfig, callbacks: AgentCallbacks) {
-    // Initialize the Gemini client
     this.ai = new GoogleGenAI({ apiKey: config.apiKey });
 
-    // Set up audio contexts
     this.inputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
       sampleRate: PCM_SAMPLE_RATE,
     });
     this.outputAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
       sampleRate: OUTPUT_SAMPLE_RATE,
     });
-    
+
     this.outputNode = this.outputAudioContext.createGain();
     this.outputNode.connect(this.outputAudioContext.destination);
 
-    // Request microphone access
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-    // Build tools configuration if provided
-    const toolsConfig = config.tools && config.tools.length > 0 
-      ? [{ functionDeclarations: config.tools }] 
-      : undefined;
+    // Build tools config — omit parameters for declarations with no properties
+    // to avoid bad-request errors on Gemini 3.1.
+    let toolsConfig: any[] | undefined;
+    if (config.tools && config.tools.length > 0) {
+      toolsConfig = [{ functionDeclarations: config.tools }, { googleSearch: {} }];
+    } else {
+      toolsConfig = [{ googleSearch: {} }];
+    }
 
-    // Connect to Gemini Live API
+    const model = config.model || DEFAULT_MODEL;
+    this.currentModel = model;
+    const is31 = model.includes('3.1');
+
     this.sessionPromise = this.ai.live.connect({
-      model: config.model || 'gemini-2.5-flash-native-audio-preview-09-2025',
+      model,
       callbacks: {
         onopen: () => {
-          console.log('Gemini Live API Connected');
+          console.log(`Gemini Live API Connected (${model})`);
           this.setupAudioInput(stream);
           callbacks.onOpen();
         },
         onmessage: async (message: LiveServerMessage) => {
-          // Handle Tool Calls
+          // --- Tool Calls ---
           if (message.toolCall && callbacks.onToolCall) {
-            console.log('Tool call received:', message.toolCall);
             for (const fc of message.toolCall.functionCalls) {
               try {
                 const result = await callbacks.onToolCall(fc);
-                
+
                 this.sessionPromise?.then((session) => {
                   session.sendToolResponse({
                     functionResponses: {
@@ -101,97 +118,109 @@ export class GeminiVoiceAgent {
             }
           }
 
-          // Handle Audio Output
-          const base64Audio = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
-          if (base64Audio && this.outputAudioContext) {
-            this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
-            
-            try {
-               const bytes = base64ToUint8Array(base64Audio);
-               const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
-               
-               const source = this.outputAudioContext.createBufferSource();
-               source.buffer = audioBuffer;
-               source.connect(this.outputNode!);
-               
-               source.addEventListener('ended', () => {
-                 this.activeSources.delete(source);
-               });
+          // --- Audio Output ---
+          // Gemini 3.1 can send multiple parts (audio + transcript) in one
+          // event, so iterate all parts rather than reading just the first.
+          const parts = message.serverContent?.modelTurn?.parts;
+          if (parts && this.outputAudioContext) {
+            for (const part of parts) {
+              const base64Audio = part.inlineData?.data;
+              if (!base64Audio) continue;
 
-               source.start(this.nextStartTime);
-               this.nextStartTime += audioBuffer.duration;
-               this.activeSources.add(source);
-               
-               // Callback for visualizer
-               callbacks.onAudioData(audioBuffer);
+              this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
 
-            } catch (e) {
-              console.error("Error decoding audio", e);
+              try {
+                const bytes = base64ToUint8Array(base64Audio);
+                const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
+
+                const source = this.outputAudioContext.createBufferSource();
+                source.buffer = audioBuffer;
+                source.connect(this.outputNode!);
+
+                source.addEventListener('ended', () => {
+                  this.activeSources.delete(source);
+                });
+
+                source.start(this.nextStartTime);
+                this.nextStartTime += audioBuffer.duration;
+                this.activeSources.add(source);
+
+                callbacks.onAudioData(audioBuffer);
+              } catch (e) {
+                console.error('Error decoding audio', e);
+              }
             }
           }
 
-          // Handle Interruption
+          // --- Interruption ---
           if (message.serverContent?.interrupted) {
             this.stopAllAudio();
             this.currentOutputTranscription = '';
           }
 
-          // Handle Transcription
+          // --- Transcription ---
           if (message.serverContent?.outputTranscription?.text) {
-             this.currentOutputTranscription += message.serverContent.outputTranscription.text;
+            this.currentOutputTranscription += message.serverContent.outputTranscription.text;
           }
           if (message.serverContent?.inputTranscription?.text) {
-             this.currentInputTranscription += message.serverContent.inputTranscription.text;
+            this.currentInputTranscription += message.serverContent.inputTranscription.text;
           }
-          
+
           if (message.serverContent?.turnComplete) {
-             if (callbacks.onTranscription) {
-               callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
-             }
-             this.currentInputTranscription = '';
-             this.currentOutputTranscription = '';
+            if (callbacks.onTranscription) {
+              callbacks.onTranscription(this.currentInputTranscription, this.currentOutputTranscription);
+            }
+            this.currentInputTranscription = '';
+            this.currentOutputTranscription = '';
           }
         },
         onclose: (e) => {
-          console.log('Session Closed');
+          console.log('Gemini Session Closed');
           callbacks.onClose(e);
           this.cleanup();
         },
         onerror: (e) => {
-          console.error('Session Error', e);
+          console.error('Gemini Session Error', e);
           callbacks.onError(e);
           this.cleanup();
-        }
+        },
       },
       config: {
         responseModalities: [Modality.AUDIO],
-        tools: toolsConfig,
         systemInstruction: config.systemInstruction,
         speechConfig: {
           voiceConfig: {
             prebuiltVoiceConfig: {
-              voiceName: config.voiceName || 'Kore'
-            }
-          }
+              voiceName: config.voiceName || 'Kore',
+            },
+          },
         },
+        ...(toolsConfig ? { tools: toolsConfig } : {}),
+        ...(is31 ? { thinkingConfig: { thinkingLevel: 'MINIMAL' as any } } : {}),
         inputAudioTranscription: {},
         outputAudioTranscription: {},
-      }
+      },
     });
   }
 
   private setupAudioInput(stream: MediaStream) {
     if (!this.inputAudioContext) return;
-    
+
     this.inputSource = this.inputAudioContext.createMediaStreamSource(stream);
     this.processor = this.inputAudioContext.createScriptProcessor(4096, 1, 1);
-    
+
+    const useAudioField = this.currentModel.includes('3.1');
+
     this.processor.onaudioprocess = (e) => {
       const inputData = e.inputBuffer.getChannelData(0);
       const pcmBlob = createPcmBlob(inputData);
-      
+
       this.sessionPromise?.then((session) => {
-        session.sendRealtimeInput({ media: pcmBlob });
+        if (useAudioField) {
+          session.sendRealtimeInput({ audio: pcmBlob });
+        } else {
+          session.sendRealtimeInput({ media: pcmBlob });
+        }
       });
     };
 
@@ -200,18 +229,20 @@ export class GeminiVoiceAgent {
   }
 
   private stopAllAudio() {
-    this.activeSources.forEach(source => {
-      try { source.stop(); } catch(e) {}
+    this.activeSources.forEach((source) => {
+      try {
+        source.stop();
+      } catch (e) {}
     });
     this.activeSources.clear();
     this.nextStartTime = 0;
     if (this.outputAudioContext) {
-        this.nextStartTime = this.outputAudioContext.currentTime;
+      this.nextStartTime = this.outputAudioContext.currentTime;
     }
   }
 
   /**
-   * Disconnect from the Gemini Live API and clean up resources
+   * Disconnect from the Gemini Live API and release all resources.
    */
   public async disconnect() {
     if (this.sessionPromise) {
@@ -229,4 +260,3 @@ export class GeminiVoiceAgent {
     this.sessionPromise = null;
   }
 }
-

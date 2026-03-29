@@ -48,10 +48,9 @@ export async function POST(request: NextRequest) {
 
     const data = await response.json();
     
-    // Check if gemini-2.0-flash-exp model is available (used by voice agent)
     const models = data.models || [];
     const hasLiveModel = models.some((m: { name: string }) => 
-      m.name.includes('gemini-2.0') || m.name.includes('gemini-1.5')
+      m.name.includes('gemini-3.1') || m.name.includes('gemini-2.5') || m.name.includes('gemini-2.0')
     );
 
     return NextResponse.json({

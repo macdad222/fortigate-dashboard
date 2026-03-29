@@ -20,8 +20,8 @@ import {
 import { toGeminiTools } from '../tool-adapter';
 
 // Model configuration with fallback
-const PRIMARY_MODEL = 'gemini-2.5-flash-preview-native-audio-dialog';
-const FALLBACK_MODEL = 'gemini-2.0-flash-exp';
+const PRIMARY_MODEL = 'gemini-3.1-flash-live-preview';
+const FALLBACK_MODEL = 'gemini-2.5-flash-preview-native-audio-dialog';
 
 // Infer the session type from the connect method
 type LiveSession = Awaited<ReturnType<InstanceType<typeof GoogleGenAI>['live']['connect']>>;
@@ -80,9 +80,11 @@ export class GeminiVoiceAgent implements IVoiceAgent {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
     // Convert tools to Gemini format
-    const toolsConfig = config.tools && config.tools.length > 0 
-      ? [{ functionDeclarations: toGeminiTools(config.tools) }] 
-      : undefined;
+    let toolsConfig: any[] | undefined;
+    if (config.tools && config.tools.length > 0) {
+      const declarations = toGeminiTools(config.tools);
+      toolsConfig = [{ functionDeclarations: declarations }, { googleSearch: {} }];
+    }
 
     // Determine which model to use
     const modelToUse = config.model || PRIMARY_MODEL;
@@ -128,7 +130,12 @@ export class GeminiVoiceAgent implements IVoiceAgent {
         }
       }, 10000);
       
-      console.log(`Gemini: Attempting to connect to model: ${model}`);
+      const is31Model = model.includes('3.1');
+      this.currentModel = model;
+      console.log(`Gemini: Attempting to connect to model: ${model} (is3.1=${is31Model})`);
+      if (toolsConfig) {
+        console.log('Gemini: tools config sample:', JSON.stringify(toolsConfig[0]?.functionDeclarations?.[0]).substring(0, 200));
+      }
       
       this.sessionPromise = this.ai!.live.connect({
         model,
@@ -181,31 +188,36 @@ export class GeminiVoiceAgent implements IVoiceAgent {
               }
             }
 
-            // Handle Audio Output
+            // Handle Audio Output — iterate all parts since 3.1 can send
+            // multiple content types (audio + transcript) in a single event
             const parts = message.serverContent?.modelTurn?.parts;
-            const base64Audio = parts?.[0]?.inlineData?.data;
-            if (base64Audio && this.outputAudioContext) {
-              this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
-              
-              try {
-                const bytes = base64ToUint8Array(base64Audio);
-                const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
-                
-                const source = this.outputAudioContext.createBufferSource();
-                source.buffer = audioBuffer;
-                source.connect(this.outputNode!);
-                
-                source.addEventListener('ended', () => {
-                  this.activeSources.delete(source);
-                });
+            if (parts && this.outputAudioContext) {
+              for (const part of parts) {
+                const base64Audio = part.inlineData?.data;
+                if (!base64Audio) continue;
 
-                source.start(this.nextStartTime);
-                this.nextStartTime += audioBuffer.duration;
-                this.activeSources.add(source);
-                
-                callbacks.onAudioData(audioBuffer);
-              } catch (e) {
-                console.error("Error decoding audio", e);
+                this.nextStartTime = Math.max(this.nextStartTime, this.outputAudioContext.currentTime);
+
+                try {
+                  const bytes = base64ToUint8Array(base64Audio);
+                  const audioBuffer = await decodeAudioData(bytes, this.outputAudioContext, OUTPUT_SAMPLE_RATE);
+
+                  const source = this.outputAudioContext.createBufferSource();
+                  source.buffer = audioBuffer;
+                  source.connect(this.outputNode!);
+
+                  source.addEventListener('ended', () => {
+                    this.activeSources.delete(source);
+                  });
+
+                  source.start(this.nextStartTime);
+                  this.nextStartTime += audioBuffer.duration;
+                  this.activeSources.add(source);
+
+                  callbacks.onAudioData(audioBuffer);
+                } catch (e) {
+                  console.error("Error decoding audio", e);
+                }
               }
             }
 
@@ -231,13 +243,26 @@ export class GeminiVoiceAgent implements IVoiceAgent {
               this.currentOutputTranscription = '';
             }
           },
-          onclose: (e) => {
-            console.log('Gemini Session Closed');
+          onclose: (e: any) => {
+            console.log('Gemini Session Closed', {
+              code: e?.code,
+              reason: e?.reason,
+              wasClean: e?.wasClean,
+              event: e,
+            });
             callbacks.onClose(e);
             this.cleanup();
           },
-          onerror: (e) => {
-            console.error('Gemini Session Error', e);
+          onerror: (e: any) => {
+            console.error('Gemini Session Error', {
+              message: e?.message,
+              type: e?.type,
+              code: e?.code,
+              reason: e?.reason,
+              status: e?.status,
+              statusText: e?.statusText,
+              error: e,
+            });
             if (!hasResolved) {
               hasResolved = true;
               clearTimeout(connectionTimeout);
@@ -249,7 +274,6 @@ export class GeminiVoiceAgent implements IVoiceAgent {
         },
         config: {
           responseModalities: [Modality.AUDIO],
-          tools: toolsConfig,
           systemInstruction: config.systemInstruction,
           speechConfig: {
             voiceConfig: {
@@ -258,6 +282,10 @@ export class GeminiVoiceAgent implements IVoiceAgent {
               }
             }
           },
+          ...(toolsConfig ? { tools: toolsConfig } : {}),
+          ...(is31Model ? {
+            thinkingConfig: { thinkingLevel: 'MINIMAL' as any },
+          } : {}),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         }
@@ -271,12 +299,18 @@ export class GeminiVoiceAgent implements IVoiceAgent {
     this.inputSource = this.inputAudioContext.createMediaStreamSource(stream);
     this.processor = this.inputAudioContext.createScriptProcessor(4096, 1, 1);
     
+    const useAudioField = this.currentModel.includes('3.1');
+    
     this.processor.onaudioprocess = (e) => {
       const inputData = e.inputBuffer.getChannelData(0);
       const pcmBlob = createPcmBlobForGemini(inputData);
       
       this.sessionPromise?.then((session) => {
-        session.sendRealtimeInput({ media: pcmBlob as any });
+        if (useAudioField) {
+          session.sendRealtimeInput({ audio: pcmBlob as any });
+        } else {
+          session.sendRealtimeInput({ media: pcmBlob as any });
+        }
       });
     };
 

@@ -8,7 +8,6 @@ import { ToolDeclaration, ToolParameterProperty, VoiceProvider } from './base-ty
  * Convert internal tool declarations to Gemini format
  */
 export function toGeminiTools(tools: ToolDeclaration[]): any[] {
-  // Gemini uses Type enum, but we'll use the string format that the SDK accepts
   const typeMap: Record<string, string> = {
     'string': 'STRING',
     'number': 'NUMBER',
@@ -17,24 +16,34 @@ export function toGeminiTools(tools: ToolDeclaration[]): any[] {
     'object': 'OBJECT',
   };
 
-  return tools.map(tool => ({
-    name: tool.name,
-    description: tool.description,
-    parameters: {
-      type: typeMap['object'],
-      properties: Object.fromEntries(
-        Object.entries(tool.parameters.properties).map(([key, prop]) => [
-          key,
-          {
-            type: typeMap[prop.type] || 'STRING',
-            description: prop.description,
-            ...(prop.enum ? { enum: prop.enum } : {}),
-          },
-        ])
-      ),
-      required: tool.parameters.required,
-    },
-  }));
+  return tools.map(tool => {
+    const propEntries = Object.entries(tool.parameters.properties);
+    // Omit parameters entirely when there are no properties — Gemini 3.1 is
+    // strict and rejects empty parameters objects.
+    if (propEntries.length === 0) {
+      return { name: tool.name, description: tool.description };
+    }
+    return {
+      name: tool.name,
+      description: tool.description,
+      parameters: {
+        type: typeMap['object'],
+        properties: Object.fromEntries(
+          propEntries.map(([key, prop]) => [
+            key,
+            {
+              type: typeMap[prop.type] || 'STRING',
+              description: prop.description,
+              ...(prop.enum ? { enum: prop.enum } : {}),
+            },
+          ])
+        ),
+        ...(tool.parameters.required.length > 0
+          ? { required: tool.parameters.required }
+          : {}),
+      },
+    };
+  });
 }
 
 /**

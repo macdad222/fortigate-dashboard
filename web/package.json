@@ -12,22 +12,22 @@
     "generate-cert": "node scripts/generate-cert.js"
   },
   "dependencies": {
+    "@google/genai": "^1.47.0",
+    "@tanstack/react-query": "^5.17.0",
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.0.0",
+    "clsx": "^2.1.0",
+    "date-fns": "^3.0.0",
+    "jose": "^5.2.0",
+    "lucide-react": "^0.300.0",
     "next": "14.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "better-sqlite3": "^11.0.0",
-    "recharts": "^2.10.0",
-    "lucide-react": "^0.300.0",
-    "@tanstack/react-query": "^5.17.0",
-    "@google/genai": "^1.0.1",
-    "clsx": "^2.1.0",
-    "date-fns": "^3.0.0",
-    "bcryptjs": "^2.4.3",
-    "jose": "^5.2.0"
+    "recharts": "^2.10.0"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.8",
     "@types/bcryptjs": "^2.4.6",
+    "@types/better-sqlite3": "^7.6.8",
     "@types/node": "^20.10.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
@@ -37,4 +37,3 @@
     "typescript": "^5.3.0"
   }
 }
-
