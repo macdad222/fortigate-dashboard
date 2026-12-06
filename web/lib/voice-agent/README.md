@@ -215,22 +215,23 @@ actions.toggle(provider?)     // Toggle connect/disconnect
 actions.clearTranscript()     // Clear transcript history
 ```
 
-## Gemini 3.1 Specifics
+## Gemini Live Specifics
 
-The Gemini provider includes several 3.1-specific optimizations:
+The Gemini provider targets Gemini 4 Live (`gemini-4-live`) and features are gated per model in `getModelCapabilities()`:
 
-- **Thinking level** — Set to `MINIMAL` for lowest latency; configurable per-session
+- **Thinking level** — Set to `MINIMAL` for lowest latency (Gemini 4 and 3.1)
+- **Asynchronous function calling** (Gemini 4 only) — Each tool declares a `behavior`. Live dashboard lookups are `BLOCKING`; historical analytics tools (`get_wan_sla_report`, `get_historical_top_devices`, `get_new_devices`) are `NON_BLOCKING` so the agent keeps talking while `/api/analytics` runs, and their responses use `scheduling: WHEN_IDLE`
 - **Google Search grounding** — Enabled by default alongside function declarations
 - **Multi-part events** — Correctly iterates all parts per server message
 - **Audio field** — Uses `sendRealtimeInput({ audio: ... })` instead of deprecated `media`
 - **Tool format** — Omits `parameters` for no-arg functions to avoid 400 errors
-- **Fallback model** — Automatically falls back to `gemini-2.5-flash-preview-native-audio-dialog` if 3.1 is unavailable
+- **Fallback model** — Automatically falls back to `gemini-3.1-flash-live-preview` if Gemini 4 Live is unavailable. 3.1 only supports synchronous function calling, so `behavior` is stripped from tool declarations for it
 
 ## Supported Providers
 
 | Provider | Model | Voice Options |
 |----------|-------|---------------|
-| Gemini | `gemini-3.1-flash-live-preview` | Kore, Puck, Charon, Fenrir, Aoede |
+| Gemini | `gemini-4-live` (fallback `gemini-3.1-flash-live-preview`) | Kore, Puck, Charon, Fenrir, Aoede |
 | Grok | xAI Realtime | Sal, Rex, Leo, Ara, Eve |
 | OpenAI | `gpt-4o-realtime-preview` | alloy, echo, shimmer, ash, coral |
 

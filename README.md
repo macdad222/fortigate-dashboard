@@ -10,7 +10,8 @@ A real-time monitoring dashboard for FortiGate firewalls with an integrated **Vo
 - **SD-WAN Monitoring**: Real-time health metrics including latency, jitter, and packet loss
 - **Bandwidth Charts**: Live and historical bandwidth visualization for all interfaces
 - **Client Management**: View all WiFi and switch-connected clients with details
-- **Historical Trends**: Track bandwidth, SD-WAN health, and client counts over time
+- **Historical Trends**: Track bandwidth, SD-WAN health, and client counts over time (up to 90 days of detail, hourly rollups kept indefinitely)
+- **Insights**: WAN SLA report, historical top devices and applications, newly seen devices, threat timeline, system trends, and CSV export
 - **Voice AI Agent**: Talk to your dashboard using natural language (powered by Google Gemini)
 - **Security Monitoring**: DHCP leases, VPN status, security logs, active sessions
 - **Beautiful Dark Theme**: Cyber-inspired dark mode UI designed for always-on displays
@@ -19,7 +20,7 @@ A real-time monitoring dashboard for FortiGate firewalls with an integrated **Vo
 
 ## Voice AI Agent
 
-The dashboard includes a **real-time voice assistant** powered by Google's Gemini Multimodal Live API. Click the microphone button (or press `V`) to start a conversation about your network.
+The dashboard includes a **real-time voice assistant** powered by Google's Gemini Live API (`gemini-4-live`, falling back to `gemini-3.1-flash-live-preview`). Click the microphone button (or press `V`) to start a conversation about your network.
 
 ### Capabilities
 
@@ -31,6 +32,7 @@ The Voice AI Agent can:
 - Identify top bandwidth-consuming devices and applications
 - Report security status and recent threats
 - Change dashboard time ranges on command
+- Answer historical questions (WAN reliability, busiest devices, new devices) while it keeps talking
 - Provide smart interpretations with built-in threshold knowledge
 
 ### Voice Agent Tools
@@ -48,8 +50,11 @@ The Voice AI Agent can:
 | `get_recent_threats` | Recent security events with severity and action taken |
 | `get_top_devices` | Top bandwidth-consuming devices on the network |
 | `get_top_applications` | Top applications by bandwidth usage |
-| `change_time_range` | Change historical chart time range (1h, 6h, 24h, 7d, 30d) |
+| `change_time_range` | Change historical chart time range (1h, 6h, 24h, 7d, 30d, 90d) |
 | `refresh_dashboard` | Force refresh all dashboard data |
+| `get_wan_sla_report` | Historical WAN uptime, latency percentiles, packet loss and time out of SLA |
+| `get_historical_top_devices` | Busiest devices over a past time range |
+| `get_new_devices` | Devices first seen on the network within a time range |
 
 ### Example Voice Commands
 
@@ -60,6 +65,8 @@ The Voice AI Agent can:
 - *"Which device is using the most bandwidth?"*
 - *"What's the CPU usage on the firewall?"*
 - *"Are there any security threats?"*
+- *"How reliable was Starlink this week?"*
+- *"Did any new devices join the network today?"*
 
 ### Smart Thresholds
 
@@ -81,13 +88,16 @@ The agent understands FortiGate metric thresholds and provides contextual health
 │   (Dashboard)   │◀────│  (fortigate-mcp)│◀────│   REST API      │
 └────────┬────────┘     └─────────────────┘     └─────────────────┘
          │
-    ┌────┴────┐
-    ▼         ▼
-┌────────┐ ┌─────────────────┐
-│ SQLite │ │  Gemini Voice   │
-│ (Data) │ │  AI Agent       │
-└────────┘ └─────────────────┘
+    ┌────┴──────────────┬───────────────────┐
+    ▼                   ▼                   ▼
+┌──────────────────┐ ┌──────────────────┐ ┌─────────────────┐
+│ SQLite           │ │ DuckDB           │ │  Gemini Voice   │
+│ (users,settings) │ │ (metrics,        │ │  AI Agent       │
+└──────────────────┘ │  analytics)      │ └─────────────────┘
+                     └──────────────────┘
 ```
+
+Both database files live in `/app/data` on the `fortigate-data` volume: `fortigate.db` (SQLite: users, settings, sessions), `metrics.duckdb` (DuckDB: all collected telemetry) and `secrets.json` (generated signing/encryption secrets).
 
 ## Prerequisites
 
@@ -125,6 +135,9 @@ cp .env.example .env
 # Edit .env with your FortiGate and Gemini API details
 nano .env
 
+# Generate the collector secret (required; ./deploy.sh local does this for you)
+echo "COLLECTOR_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+
 # Start all services
 docker-compose up -d
 
@@ -157,7 +170,8 @@ echo "FORTIGATE_HOST=192.168.1.1" >> .env.local
 echo "FORTIGATE_API_KEY=your-token" >> .env.local
 echo "FORTIGATE_VERIFY_SSL=false" >> .env.local
 echo "MCP_SERVER_URL=http://localhost:3001" >> .env.local
-echo "NEXT_PUBLIC_GEMINI_API_KEY=your-gemini-key" >> .env.local
+echo "GEMINI_API_KEY=your-gemini-key" >> .env.local
+echo "COLLECTOR_SECRET_KEY=$(openssl rand -hex 32)" >> .env.local
 
 # Start the dashboard
 npm run dev
@@ -210,22 +224,28 @@ npm run dev
 | `FORTIGATE_VERIFY_SSL` | Verify SSL certificate | `false` |
 | `GEMINI_API_KEY` | Google Gemini API key | (required for voice) |
 | `MCP_SERVER_URL` | MCP server URL | `http://localhost:3001` |
-| `DATABASE_PATH` | SQLite database path | `./data/fortigate.db` |
-| `COLLECTOR_SECRET_KEY` | Optional auth for collector | (none) |
+| `DATABASE_PATH` | SQLite database path (users, settings) | `./data/fortigate.db` |
+| `METRICS_DB_PATH` | DuckDB metrics database path | `./data/metrics.duckdb` |
+| `METRICS_RETENTION_DAYS` | Days of raw 30-second samples to keep | `90` |
+| `COLLECTOR_SECRET_KEY` | Bearer token required by `/api/collect` | (required) |
+| `JWT_SECRET` | Session signing secret | generated into `data/secrets.json` |
+| `ENCRYPTION_SECRET` | Secret for encrypting stored API keys | generated into `data/secrets.json` |
 | `NEXT_PUBLIC_USE_DEMO_DATA` | Enable demo mode | `false` |
 
 ## Data Collection
 
-The dashboard includes a background data collector that:
-- Polls FortiGate every 30 seconds
-- Stores metrics in SQLite for historical trends
-- Automatically cleans up data older than 30 days
+The `collector` service calls `POST /api/collect` every 30 seconds. Each run:
+- Polls the FortiGate once and writes the snapshot to DuckDB: interface counters, SD-WAN health, system resources, client counts and client lists, the device inventory, per-device and per-application traffic, security events (deduplicated), VPN tunnels and hardware sensors
+- Skips writing when the FortiGate is unreachable, so outages show as gaps instead of zeros
+- Once an hour, rolls completed hours up into hourly tables and deletes raw samples older than `METRICS_RETENTION_DAYS`. Hourly rollups are kept indefinitely, so long ranges stay fast
+
+On first start, history from the previous SQLite metrics tables in `fortigate.db` is imported into DuckDB once.
 
 ### Manual Collection Trigger
 
 ```bash
 # Trigger a collection manually
-curl -X POST http://localhost:3002/api/collect
+curl -X POST -H "Authorization: Bearer $COLLECTOR_SECRET_KEY" http://localhost:3002/api/collect
 ```
 
 ## API Endpoints
@@ -234,15 +254,28 @@ curl -X POST http://localhost:3002/api/collect
 |----------|--------|-------------|
 | `/api/fortigate` | GET | Fetch current dashboard data |
 | `/api/history` | GET | Fetch historical trend data |
-| `/api/collect` | POST | Trigger data collection |
+| `/api/analytics` | GET | Historical reports for the Insights page and voice agent |
+| `/api/export` | GET | Download a metrics table as CSV |
+| `/api/collect` | POST | Trigger data collection (requires `COLLECTOR_SECRET_KEY`) |
 | `/api/settings` | GET/POST | Application settings |
 | `/api/auth/login` | POST | User authentication |
+
+All endpoints except `/api/auth/*`, `/api/setup` and `/api/collect` require a logged-in session.
 
 ### Query Parameters
 
 **`/api/history`**:
-- `range`: Time range (`1h`, `6h`, `24h`, `7d`, `30d`)
+- `range`: Time range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`)
 - `interface`: Filter by interface name
+
+**`/api/analytics`**:
+- `report`: `wan-sla`, `top-devices`, `top-apps`, `new-devices`, `threats` or `system`
+- `range`: Same values as `/api/history`
+- `limit`: Rows for top-N reports (1–50)
+
+**`/api/export`**:
+- `table`: DuckDB table name, e.g. `interface_metrics`, `sdwan_metrics`, `device_traffic`, `security_events`
+- `range`: Same values as `/api/history`
 
 ## MCP Server Tools
 
@@ -302,8 +335,8 @@ docker-compose restart
 ## Tech Stack
 
 - **Frontend**: Next.js 14, React, Tailwind CSS, Recharts
-- **Backend**: Next.js API Routes, better-sqlite3
-- **Voice AI**: Google Gemini Multimodal Live API
+- **Backend**: Next.js API Routes, DuckDB (`@duckdb/node-api`) for metrics, better-sqlite3 for users and settings
+- **Voice AI**: Google Gemini Live API (Gemini 4 Live)
 - **MCP Server**: Node.js, TypeScript, MCP SDK
 - **Deployment**: Docker, Docker Compose
 - **Cloud**: Google Cloud Platform (optional)

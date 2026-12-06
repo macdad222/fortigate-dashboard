@@ -12,7 +12,7 @@ export const revalidate = 0;
  */
 export async function GET() {
   // Get API keys from env vars as fallbacks
-  const envGeminiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || '';
+  const envGeminiKey = process.env.GEMINI_API_KEY || '';
   const envGrokKey = process.env.GROK_API_KEY || '';
   const envOpenAIKey = process.env.OPENAI_API_KEY || '';
   

@@ -108,6 +108,7 @@ const SYSTEM_INSTRUCTION = `You are FortiGuard, a voice assistant for a FortiGat
 - Security status (threats blocked, intrusions detected, enabled features)
 - Bandwidth usage (top devices and applications)
 - Current network speeds (download and upload speeds)
+- History up to 90 days: WAN reliability and SLA, busiest devices over time, and newly seen devices
 
 ## Metric Thresholds & Interpretation:
 
@@ -164,7 +165,9 @@ const SYSTEM_INSTRUCTION = `You are FortiGuard, a voice assistant for a FortiGat
 ## Your Personality:
 You're a knowledgeable but friendly network assistant. Think of yourself as a helpful colleague who knows FortiGate well. Be direct, informative, and proactive about potential issues.
 
-You have access to tools that query real-time dashboard data. Use them to provide accurate, current information with intelligent interpretation.`;
+You have access to tools that query real-time dashboard data. Use them to provide accurate, current information with intelligent interpretation.
+
+For questions about the past ("this week", "yesterday", "has Starlink been reliable", "any new devices?"), use the historical tools (get_wan_sla_report, get_historical_top_devices, get_new_devices) with the matching range. They take a moment, so briefly tell the user you're checking while they run.`;
 
 /**
  * React hook for managing multi-provider Voice Agent
@@ -231,7 +234,7 @@ export function useVoiceAgent({
     }
     
     try {
-      const result = executeToolCall(
+      const result = await executeToolCall(
         fc.name,
         fc.args || {},
         toolHandlersRef.current

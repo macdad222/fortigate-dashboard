@@ -30,8 +30,6 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_GEMINI_API_KEY=${GEMINI_API_KEY:-}
     container_name: fortigate-dashboard
     restart: unless-stopped
     ports:
@@ -43,12 +41,15 @@ services:
       - FORTIGATE_VERIFY_SSL=${FORTIGATE_VERIFY_SSL:-false}
       - MCP_SERVER_URL=http://fortigate-mcp:3001
       - DATABASE_PATH=/app/data/fortigate.db
-      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:-}
+      - METRICS_DB_PATH=/app/data/metrics.duckdb
+      - METRICS_RETENTION_DAYS=${METRICS_RETENTION_DAYS:-90}
+      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:?Set COLLECTOR_SECRET_KEY in .env (e.g. openssl rand -hex 32)}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - ENCRYPTION_SECRET=${ENCRYPTION_SECRET:-}
       - NEXT_PUBLIC_USE_DEMO_DATA=${USE_DEMO_DATA:-false}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GROK_API_KEY=${GROK_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - NEXT_PUBLIC_GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - NODE_TLS_REJECT_UNAUTHORIZED=0
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -74,11 +75,11 @@ services:
         sleep 30
         while true; do
           echo "Collecting metrics at $$(date)"
-          wget -q -O - --post-data="" "http://web:3000/api/collect" || echo "Collection failed"
+          wget -q -O - --post-data="" --header "Authorization: Bearer $$COLLECTOR_SECRET_KEY" "http://web:3000/api/collect" || echo "Collection failed"
           sleep 30
         done
     environment:
-      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:-}
+      - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:?Set COLLECTOR_SECRET_KEY in .env (e.g. openssl rand -hex 32)}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

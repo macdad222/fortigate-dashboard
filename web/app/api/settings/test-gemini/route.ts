@@ -49,8 +49,8 @@ export async function POST(request: NextRequest) {
     const data = await response.json();
     
     const models = data.models || [];
-    const hasLiveModel = models.some((m: { name: string }) => 
-      m.name.includes('gemini-3.1') || m.name.includes('gemini-2.5') || m.name.includes('gemini-2.0')
+    const hasLiveModel = models.some((m: { name: string }) =>
+      m.name.includes('gemini-4-live') || m.name.includes('gemini-3.1-flash-live')
     );
 
     return NextResponse.json({

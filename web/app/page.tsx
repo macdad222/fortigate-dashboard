@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, AlertCircle, Shield, Settings } from 'lucide-react'
+import { RefreshCw, AlertCircle, Shield, Settings, BarChart3 } from 'lucide-react'
 import Link from 'next/link'
 import {
   SystemOverview,
@@ -211,6 +211,14 @@ export default function Dashboard() {
             <RefreshCw className={`w-4 h-4 ${isLoadingDashboard ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          <Link
+            href="/insights"
+            className="flex items-center gap-2 px-4 py-2 bg-navy-700 hover:bg-navy-600 border border-navy-600 rounded-lg text-sm text-white transition-colors"
+            title="Historical insights"
+          >
+            <BarChart3 className="w-4 h-4" />
+            Insights
+          </Link>
           <Link
             href="/settings"
             className="p-2 bg-navy-700 hover:bg-navy-600 border border-navy-600 rounded-lg text-slate-400 hover:text-white transition-colors"

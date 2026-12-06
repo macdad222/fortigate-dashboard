@@ -1,15 +1,18 @@
-FROM node:20-alpine AS base
+# glibc base: DuckDB's primary build target (better-sqlite3 and DuckDB ship prebuilt binaries for it)
+FROM node:20-bookworm-slim AS base
 
 # Install dependencies only when needed
 FROM base AS deps
-RUN apk add --no-cache libc6-compat python3 make g++
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # Copy package files
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install
+RUN npm ci
 
 # Rebuild the source code only when needed
 FROM base AS builder
@@ -19,10 +22,6 @@ COPY . .
 
 # Set environment variables for build
 ENV NEXT_TELEMETRY_DISABLED 1
-
-# Build arguments for NEXT_PUBLIC_* variables (must be set at build time)
-ARG NEXT_PUBLIC_GEMINI_API_KEY
-ENV NEXT_PUBLIC_GEMINI_API_KEY=$NEXT_PUBLIC_GEMINI_API_KEY
 
 # Build the application
 RUN npm run build
@@ -34,8 +33,13 @@ WORKDIR /app
 ENV NODE_ENV production
 ENV NEXT_TELEMETRY_DISABLED 1
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# wget is used by the collector service, which runs from this image
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends wget \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 1001 nodejs
+RUN useradd --system --uid 1001 --gid nodejs nextjs
 
 # Copy necessary files
 COPY --from=builder /app/public ./public
@@ -48,12 +52,15 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+# DuckDB loads its platform-specific native binding dynamically, which output tracing can miss
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@duckdb ./node_modules/@duckdb
+
 # Copy HTTPS proxy and startup script
 COPY --from=builder --chown=nextjs:nodejs /app/https-proxy.js ./https-proxy.js
 COPY --from=builder --chown=nextjs:nodejs /app/start.sh ./start.sh
 RUN chmod +x /app/start.sh
 
-# Create data directory for SQLite
+# Data directory for SQLite (settings/users), DuckDB (metrics) and generated secrets
 RUN mkdir -p /app/data && chown nextjs:nodejs /app/data
 
 # Create certs directory for SSL certificates (will be mounted from host)
@@ -71,4 +78,3 @@ ENV HOSTNAME "0.0.0.0"
 
 # Start with our custom script that runs both HTTP and HTTPS
 CMD ["/app/start.sh"]
-

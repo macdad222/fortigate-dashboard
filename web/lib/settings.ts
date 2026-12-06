@@ -2,12 +2,16 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { getInstallSecrets } from './secrets';
 
 // Database file path
 const DB_PATH = process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'fortigate.db');
 
-// Encryption key derived from a secret (in production, use env var)
-const ENCRYPTION_SECRET = process.env.ENCRYPTION_SECRET || 'fortigate-dashboard-default-key-change-me';
+// Settings written before per-install secrets were encrypted with this key and a static salt
+const LEGACY_ENCRYPTION_SECRET = process.env.ENCRYPTION_SECRET || 'fortigate-dashboard-default-key-change-me';
+const LEGACY_ENCRYPTION_SALT = 'salt';
+const ENCRYPTION_VERSION_KEY = '_encryptionKeyVersion';
+const CURRENT_ENCRYPTION_VERSION = '2';
 
 // Singleton database instance
 let db: Database.Database | null = null;
@@ -23,6 +27,7 @@ function getDatabase(): Database.Database {
     db = new Database(DB_PATH);
     db.pragma('journal_mode = WAL');
     initializeSettingsSchema();
+    migrateEncryptionKey();
   }
   return db;
 }
@@ -65,12 +70,17 @@ function initializeSettingsSchema() {
 }
 
 // Encryption utilities
-function deriveKey(secret: string): Buffer {
-  return crypto.scryptSync(secret, 'salt', 32);
+let encryptionKey: Buffer | null = null;
+
+function getEncryptionKey(): Buffer {
+  if (!encryptionKey) {
+    const { encryptionSecret, encryptionSalt } = getInstallSecrets();
+    encryptionKey = crypto.scryptSync(encryptionSecret, encryptionSalt, 32);
+  }
+  return encryptionKey;
 }
 
-function encrypt(text: string): string {
-  const key = deriveKey(ENCRYPTION_SECRET);
+function encrypt(text: string, key: Buffer = getEncryptionKey()): string {
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
   let encrypted = cipher.update(text, 'utf8', 'hex');
@@ -78,14 +88,51 @@ function encrypt(text: string): string {
   return iv.toString('hex') + ':' + encrypted;
 }
 
-function decrypt(encryptedText: string): string {
-  const key = deriveKey(ENCRYPTION_SECRET);
+function decrypt(encryptedText: string, key: Buffer = getEncryptionKey()): string {
   const [ivHex, encrypted] = encryptedText.split(':');
   const iv = Buffer.from(ivHex, 'hex');
   const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
   let decrypted = decipher.update(encrypted, 'hex', 'utf8');
   decrypted += decipher.final('utf8');
   return decrypted;
+}
+
+/**
+ * One-time migration of encrypted settings from the legacy key (shared default
+ * secret + static salt) to the per-install key.
+ */
+function migrateEncryptionKey() {
+  const database = db!;
+  const version = database
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get(ENCRYPTION_VERSION_KEY) as { value: string } | undefined;
+  if (version?.value === CURRENT_ENCRYPTION_VERSION) return;
+
+  const legacyKey = crypto.scryptSync(LEGACY_ENCRYPTION_SECRET, LEGACY_ENCRYPTION_SALT, 32);
+  const rows = database
+    .prepare('SELECT key, value FROM settings WHERE encrypted = 1 AND value IS NOT NULL AND value != ?')
+    .all('') as { key: string; value: string }[];
+  const update = database.prepare('UPDATE settings SET value = ? WHERE key = ?');
+  const markMigrated = database.prepare(`
+    INSERT INTO settings (key, value, encrypted, updated_at)
+    VALUES (?, ?, 0, CURRENT_TIMESTAMP)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+  `);
+
+  database.transaction(() => {
+    for (const row of rows) {
+      try {
+        update.run(encrypt(decrypt(row.value, legacyKey)), row.key);
+      } catch {
+        console.warn(`Settings: could not decrypt "${row.key}" with the legacy key; re-enter it in Settings`);
+      }
+    }
+    markMigrated.run(ENCRYPTION_VERSION_KEY, CURRENT_ENCRYPTION_VERSION);
+  })();
+
+  if (rows.length > 0) {
+    console.log(`Settings: re-encrypted ${rows.length} value(s) with the per-install key`);
+  }
 }
 
 // Voice provider type

@@ -29,6 +29,12 @@ export interface ToolDeclaration {
     properties: Record<string, ToolParameterProperty>;
     required: string[];
   };
+  /**
+   * BLOCKING: the agent waits for the result before speaking (instant lookups).
+   * NON_BLOCKING: the agent keeps talking while the tool runs (slow queries).
+   * Only honored by providers that support asynchronous function calling.
+   */
+  behavior?: 'BLOCKING' | 'NON_BLOCKING';
 }
 
 export interface ToolParameterProperty {

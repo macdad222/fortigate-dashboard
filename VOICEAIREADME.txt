@@ -85,8 +85,11 @@ The useVoiceAgent() React hook abstracts all provider logic behind a single API.
 
 MODEL
 -----
-Primary: gemini-3.1-flash-live-preview
-Fallback: gemini-2.5-flash-preview-native-audio-dialog
+Primary (dashboard, since Dec 2026): gemini-4-live
+Fallback: gemini-3.1-flash-live-preview
+(The details below describe 3.1. Gemini 4 Live adds asynchronous function
+calling: per-tool BLOCKING / NON_BLOCKING behavior, used by the dashboard's
+historical analytics tools.)
 Type: Multimodal Live (real-time audio-to-audio streaming)
 
 CAPABILITIES

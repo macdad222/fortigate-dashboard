@@ -1,11 +1,21 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-// Routes that don't require authentication
-const PUBLIC_ROUTES = ['/login', '/setup', '/api/auth', '/api/setup', '/api/collect', '/api/fortigate', '/api/trend', '/api/settings/test-connection', '/api/settings/client'];
+// Routes that don't require authentication. /api/collect checks COLLECTOR_SECRET_KEY itself.
+// Setup-time routes (e.g. /api/settings/test-connection) are reachable until setup completes.
+const PUBLIC_ROUTES = ['/login', '/setup', '/api/auth', '/api/setup', '/api/collect'];
 
 // Routes that should bypass all middleware checks
 const BYPASS_ROUTES = ['/api/auth/session', '/_next', '/favicon.ico'];
+
+function rejectUnauthenticated(request: NextRequest, pathname: string, status = 401) {
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json({ error: 'Authentication required' }, { status });
+  }
+  const loginUrl = new URL('/login', request.url);
+  loginUrl.searchParams.set('redirect', pathname);
+  return NextResponse.redirect(loginUrl);
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -31,11 +41,9 @@ export async function middleware(request: NextRequest) {
     });
 
     if (!sessionResponse.ok) {
-      // If session API fails, redirect to login (fail-closed for security)
+      // If session API fails, reject (fail-closed for security)
       console.error('Session API failed with status:', sessionResponse.status);
-      const loginUrl = new URL('/login', request.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+      return rejectUnauthenticated(request, pathname, 503);
     }
 
     const sessionData = await sessionResponse.json();
@@ -45,7 +53,10 @@ export async function middleware(request: NextRequest) {
     if (!setupComplete && 
         !pathname.startsWith('/setup') && 
         !pathname.startsWith('/api/setup') &&
-        !pathname.startsWith('/api/settings')) {
+        !pathname.startsWith('/api/settings/test-')) {
+      if (pathname.startsWith('/api/')) {
+        return NextResponse.json({ error: 'Setup has not been completed' }, { status: 403 });
+      }
       return NextResponse.redirect(new URL('/setup', request.url));
     }
 
@@ -59,10 +70,7 @@ export async function middleware(request: NextRequest) {
       const isPublicRoute = PUBLIC_ROUTES.some(route => pathname.startsWith(route));
 
       if (!authenticated && !isPublicRoute) {
-        // Redirect to login for protected routes
-        const loginUrl = new URL('/login', request.url);
-        loginUrl.searchParams.set('redirect', pathname);
-        return NextResponse.redirect(loginUrl);
+        return rejectUnauthenticated(request, pathname);
       }
 
       // If authenticated and on login page, redirect to home
@@ -73,15 +81,13 @@ export async function middleware(request: NextRequest) {
 
     return NextResponse.next();
   } catch (error) {
-    // If there's an error checking auth, redirect to login (fail-closed for security)
+    // If there's an error checking auth, fail closed except for public routes
+    // (which also avoids redirect loops on /login and /setup)
     console.error('Middleware error:', error);
-    // Only redirect to login if not already on login/setup pages to avoid redirect loops
-    if (!pathname.startsWith('/login') && !pathname.startsWith('/setup') && !pathname.startsWith('/api/')) {
-      const loginUrl = new URL('/login', request.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+    if (PUBLIC_ROUTES.some(route => pathname.startsWith(route))) {
+      return NextResponse.next();
     }
-    return NextResponse.next();
+    return rejectUnauthenticated(request, pathname, 503);
   }
 }
 

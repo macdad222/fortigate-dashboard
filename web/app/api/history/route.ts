@@ -1,45 +1,20 @@
 import { NextResponse } from 'next/server'
-import {
-  getBandwidthHistory,
-  getSDWanHistory,
-  getClientHistory,
-  getAggregatedBandwidth,
-} from '@/lib/db'
-import type { TimeRange, TrendData } from '@/lib/types'
+import { getTrendData } from '@/lib/metrics/queries'
+import { TIME_RANGES, type TimeRange } from '@/lib/types'
+
+export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
-    const range = (searchParams.get('range') as TimeRange) || '24h'
+    const range = (searchParams.get('range') || '24h') as TimeRange
     const interfaceName = searchParams.get('interface') || undefined
 
-    // Validate time range
-    const validRanges: TimeRange[] = ['1h', '6h', '24h', '7d', '30d']
-    if (!validRanges.includes(range)) {
-      return NextResponse.json(
-        { error: 'Invalid time range' },
-        { status: 400 }
-      )
+    if (!TIME_RANGES.includes(range)) {
+      return NextResponse.json({ error: 'Invalid time range' }, { status: 400 })
     }
 
-    // Use aggregated data for longer time ranges
-    const useAggregated = range === '7d' || range === '30d'
-
-    const [bandwidth, sdwan, clients] = await Promise.all([
-      useAggregated
-        ? getAggregatedBandwidth(range, interfaceName)
-        : getBandwidthHistory(range, interfaceName),
-      getSDWanHistory(range, interfaceName),
-      getClientHistory(range),
-    ])
-
-    const data: TrendData = {
-      bandwidth,
-      sdwan,
-      clients,
-    }
-
-    return NextResponse.json(data)
+    return NextResponse.json(await getTrendData(range, interfaceName))
   } catch (error) {
     console.error('Error fetching history:', error)
     return NextResponse.json(
@@ -48,4 +23,3 @@ export async function GET(request: Request) {
     )
   }
 }
-

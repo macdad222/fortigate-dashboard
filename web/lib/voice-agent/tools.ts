@@ -14,11 +14,14 @@ import type {
   TopApplication,
   BandwidthRecord
 } from '@/lib/types';
+import { TIME_RANGES } from '@/lib/types';
+import type { AnalyticsReportName, AnalyticsResponse } from '@/lib/types';
+import { formatBytes, formatDuration, formatNumber } from '@/lib/format';
 
 /**
- * Provider-agnostic tool declarations for the voice agent to query FortiGate dashboard data
+ * Tools that read the live dashboard data already loaded in the browser
  */
-export const voiceAgentTools: ToolDeclaration[] = [
+const liveDashboardTools: ToolDeclaration[] = [
   {
     name: 'get_system_status',
     description: 'Get the current FortiGate system status including CPU usage, memory usage, disk usage, uptime, hostname, and firmware version. Use this when the user asks about system health, resource usage, or general status.',
@@ -156,7 +159,7 @@ export const voiceAgentTools: ToolDeclaration[] = [
       properties: {
         range: {
           type: 'string',
-          description: 'Time range to display. Options: "1h" (last hour), "6h" (last 6 hours), "24h" (last 24 hours), "7d" (last 7 days), "30d" (last 30 days)',
+          description: 'Time range to display. Options: "1h" (last hour), "6h" (last 6 hours), "24h" (last 24 hours), "7d" (last 7 days), "30d" (last 30 days), "90d" (last 90 days)',
         },
       },
       required: ['range'],
@@ -173,16 +176,66 @@ export const voiceAgentTools: ToolDeclaration[] = [
   },
 ];
 
+const historyRangeParameter = {
+  type: 'string' as const,
+  description: 'Time window to analyze. Defaults to "24h".',
+  enum: [...TIME_RANGES],
+};
+
 /**
- * Format bytes to human-readable string
+ * Tools that query the historical metrics database through /api/analytics
  */
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 Bytes';
-  const k = 1024;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
+const historicalTools: ToolDeclaration[] = [
+  {
+    name: 'get_wan_sla_report',
+    description: 'Get historical reliability for each WAN connection over a time window: uptime percentage, median and 95th percentile latency, jitter, packet loss, time spent out of SLA, and data downloaded/uploaded. Use this for questions about how reliable or fast a connection has been over hours, days or weeks (e.g. "how was Starlink this week?").',
+    parameters: {
+      type: 'object',
+      properties: {
+        range: historyRangeParameter,
+        interface_name: {
+          type: 'string',
+          description: 'Optional: Only report this WAN connection (e.g., "Starlink")',
+        },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'get_historical_top_devices',
+    description: 'Get the devices that used the most bandwidth over a past time window, with how often each was active. Use this for questions like "who used the most data today?" or "which device was busiest this week?". For right-now usage use get_top_devices instead.',
+    parameters: {
+      type: 'object',
+      properties: {
+        range: historyRangeParameter,
+        limit: {
+          type: 'number',
+          description: 'Optional: Number of devices to return (default: 5)',
+        },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'get_new_devices',
+    description: 'List devices that joined the network for the first time within a time window, with hostname, IP, MAC and how they connected. Use this when the user asks about new, unknown or unfamiliar devices.',
+    parameters: {
+      type: 'object',
+      properties: {
+        range: historyRangeParameter,
+      },
+      required: [],
+    },
+  },
+];
+
+/**
+ * Provider-agnostic tool declarations for the voice agent to query FortiGate dashboard data
+ */
+export const voiceAgentTools: ToolDeclaration[] = [
+  ...liveDashboardTools.map(tool => ({ ...tool, behavior: 'BLOCKING' as const })),
+  ...historicalTools.map(tool => ({ ...tool, behavior: 'NON_BLOCKING' as const })),
+];
 
 /**
  * Format uptime seconds to human-readable string
@@ -222,10 +275,121 @@ export interface ToolHandlers {
   refreshDashboard: () => void;
 }
 
+function rangeArg(args: Record<string, unknown>): TimeRange {
+  const range = args.range as TimeRange | undefined;
+  return range && TIME_RANGES.includes(range) ? range : '24h';
+}
+
+async function fetchAnalytics<R extends AnalyticsReportName>(
+  report: R,
+  range: TimeRange,
+  limit?: number
+): Promise<AnalyticsResponse<R>> {
+  const params = new URLSearchParams({ report, range });
+  if (limit) params.set('limit', String(limit));
+  const response = await fetch(`/api/analytics?${params}`);
+  if (!response.ok) {
+    throw new Error(`Analytics request failed with status ${response.status}`);
+  }
+  return response.json();
+}
+
+async function executeHistoricalToolCall(
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown> | null> {
+  const range = rangeArg(args);
+
+  switch (toolName) {
+    case 'get_wan_sla_report': {
+      const { data } = await fetchAnalytics('wan-sla', range);
+      const interfaceName = (args.interface_name as string | undefined)?.toLowerCase();
+      const rows = interfaceName
+        ? data.filter(row => row.interface.toLowerCase().includes(interfaceName))
+        : data;
+      if (rows.length === 0) {
+        return { range, interfaces: [], summary: `No SD-WAN history recorded for the ${range} window.` };
+      }
+      const interfaces = rows.map(row => ({
+        interface: row.interface,
+        uptime: `${formatNumber(row.uptimePct, 2)}%`,
+        medianLatency: `${formatNumber(row.p50LatencyMs)}ms`,
+        p95Latency: `${formatNumber(row.p95LatencyMs)}ms`,
+        averageJitter: `${formatNumber(row.avgJitterMs)}ms`,
+        averagePacketLoss: `${formatNumber(row.avgPacketLossPct, 2)}%`,
+        timeOutOfSla: formatDuration(row.outOfSlaMinutes),
+        downloaded: formatBytes(row.downloadBytes),
+        uploaded: formatBytes(row.uploadBytes),
+      }));
+      return {
+        range,
+        interfaces,
+        summary: interfaces
+          .map(i => `${i.interface}: ${i.uptime} uptime, median latency ${i.medianLatency} (95th percentile ${i.p95Latency}), ${i.averagePacketLoss} average loss, out of SLA for ${i.timeOutOfSla}`)
+          .join('. '),
+      };
+    }
+
+    case 'get_historical_top_devices': {
+      const limit = Math.min(20, Math.max(1, Number(args.limit) || 5));
+      const { data } = await fetchAnalytics('top-devices', range, limit);
+      if (data.length === 0) {
+        return { range, devices: [], summary: `No device traffic recorded for the ${range} window.` };
+      }
+      const devices = data.map((device, index) => ({
+        rank: index + 1,
+        hostname: device.hostname || 'Unknown',
+        ip: device.ip,
+        averageActiveTraffic: formatBytes(device.avgSentBytes + device.avgRcvdBytes),
+        activeShareOfTime: `${formatNumber(device.presencePct, 0)}%`,
+      }));
+      const top = devices[0];
+      return {
+        range,
+        devices,
+        note: 'Traffic is the average volume of each device\'s active sessions per poll, not a byte-exact total.',
+        summary: `Busiest device over the ${range} window was ${top.hostname} (${top.ip}), active in ${top.activeShareOfTime} of polls.`,
+      };
+    }
+
+    case 'get_new_devices': {
+      const { data } = await fetchAnalytics('new-devices', range);
+      if (data.length === 0) {
+        return { range, devices: [], summary: `No new devices joined the network in the ${range} window.` };
+      }
+      const devices = data.map(device => ({
+        hostname: device.hostname || 'Unknown',
+        ip: device.ip,
+        mac: device.mac,
+        connectedVia: device.source === 'switch' ? `switch port ${device.port}` : device.ssid ? `WiFi (${device.ssid})` : device.source,
+        firstSeen: device.firstSeen,
+      }));
+      return {
+        range,
+        devices,
+        count: devices.length,
+        summary: `${devices.length} new device${devices.length !== 1 ? 's' : ''} joined in the ${range} window: ${devices.slice(0, 5).map(d => d.hostname).join(', ')}.`,
+      };
+    }
+
+    default:
+      return null;
+  }
+}
+
 /**
  * Execute a tool call with the given handlers
  */
-export function executeToolCall(
+export async function executeToolCall(
+  toolName: string,
+  args: Record<string, unknown>,
+  handlers: ToolHandlers
+): Promise<Record<string, unknown>> {
+  const historical = await executeHistoricalToolCall(toolName, args);
+  return historical ?? executeLiveToolCall(toolName, args, handlers);
+}
+
+function executeLiveToolCall(
   toolName: string,
   args: Record<string, unknown>,
   handlers: ToolHandlers
@@ -479,11 +643,9 @@ export function executeToolCall(
 
     case 'change_time_range': {
       const range = args.range as TimeRange;
-      const validRanges: TimeRange[] = ['1h', '6h', '24h', '7d', '30d'];
-      
-      if (!validRanges.includes(range)) {
+      if (!TIME_RANGES.includes(range)) {
         return { 
-          error: `Invalid time range. Valid options: ${validRanges.join(', ')}`,
+          error: `Invalid time range. Valid options: ${TIME_RANGES.join(', ')}`,
           success: false,
         };
       }
@@ -496,6 +658,7 @@ export function executeToolCall(
         '24h': 'last 24 hours',
         '7d': 'last 7 days',
         '30d': 'last 30 days',
+        '90d': 'last 90 days',
       };
       
       return {

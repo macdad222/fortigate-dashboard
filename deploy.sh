@@ -35,12 +35,25 @@ print_error() {
     echo -e "${RED}❌${NC} $1"
 }
 
+# Generates COLLECTOR_SECRET_KEY in .env if it is missing or empty.
+# The same snippet runs on the GCP VM in cmd_gcp_deploy.
+ENSURE_COLLECTOR_SECRET='
+    touch .env
+    if ! grep -qE "^COLLECTOR_SECRET_KEY=.+" .env; then
+        sed -i.bak "/^COLLECTOR_SECRET_KEY=/d" .env && rm -f .env.bak
+        [ -n "$(tail -c1 .env)" ] && echo >> .env
+        echo "COLLECTOR_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+        echo "Generated COLLECTOR_SECRET_KEY in .env"
+    fi
+'
+
 # ============================================
 # COMMANDS
 # ============================================
 
 cmd_local() {
     print_status "Building and running locally..."
+    eval "$ENSURE_COLLECTOR_SECRET"
     docker-compose up --build -d
     print_success "Running at http://localhost:3002"
     print_success "HTTPS at https://localhost:3443"
@@ -150,6 +163,8 @@ cmd_gcp_deploy() {
             echo ''
             exit 1
         fi
+
+        $ENSURE_COLLECTOR_SECRET
         
         # Build and run
         echo 'Building and starting containers...'

@@ -270,5 +270,116 @@ export interface TrendData {
 }
 
 // Time range options
-export type TimeRange = '1h' | '6h' | '24h' | '7d' | '30d';
+export type TimeRange = '1h' | '6h' | '24h' | '7d' | '30d' | '90d';
+
+export const TIME_RANGES: TimeRange[] = ['1h', '6h', '24h', '7d', '30d', '90d'];
+
+// ============================================
+// Historical analytics (DuckDB-backed /api/analytics)
+// ============================================
+
+export type AnalyticsReportName = 'wan-sla' | 'top-devices' | 'top-apps' | 'new-devices' | 'threats' | 'system';
+
+export const ANALYTICS_REPORTS: AnalyticsReportName[] = ['wan-sla', 'top-devices', 'top-apps', 'new-devices', 'threats', 'system'];
+
+export interface WanSlaRow {
+  interface: string;
+  samples: number;
+  uptimePct: number;
+  p50LatencyMs: number | null;
+  p95LatencyMs: number | null;
+  avgJitterMs: number | null;
+  avgPacketLossPct: number | null;
+  maxPacketLossPct: number | null;
+  outOfSlaPct: number;
+  outOfSlaMinutes: number;
+  downloadBytes: number;
+  uploadBytes: number;
+}
+
+// FortiView reports bytes of the sessions active at each poll, so volumes are
+// averages per poll rather than totals transferred
+export interface HistoricalDeviceRow {
+  ip: string;
+  hostname: string | null;
+  mac: string | null;
+  presencePct: number;
+  avgSentBytes: number;
+  avgRcvdBytes: number;
+  peakBytes: number;
+  avgSessions: number;
+  lastSeen: string;
+}
+
+export interface HistoricalAppRow {
+  id: number;
+  name: string;
+  category: string | null;
+  presencePct: number;
+  avgSentBytes: number;
+  avgRcvdBytes: number;
+  peakBytes: number;
+  avgSessions: number;
+}
+
+export interface NewDeviceRow {
+  deviceKey: string;
+  mac: string | null;
+  source: string;
+  ip: string | null;
+  hostname: string | null;
+  ssid: string | null;
+  switchName: string | null;
+  port: string | null;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+export interface SecurityEventRow {
+  timestamp: string;
+  type: string;
+  severity: string;
+  srcIp: string | null;
+  dstIp: string | null;
+  action: string | null;
+  message: string | null;
+  url: string | null;
+  category: string | null;
+}
+
+export interface ThreatReport {
+  totals: { type: string; severity: string; count: number }[];
+  timeline: { timestamp: string; critical: number; high: number; medium: number; low: number; info: number }[];
+  recent: SecurityEventRow[];
+}
+
+export interface SystemReport {
+  summary: {
+    avgCpu: number | null;
+    maxCpu: number | null;
+    avgMemory: number | null;
+    maxMemory: number | null;
+    avgSessions: number | null;
+    maxSessions: number | null;
+  };
+  temperatures: { sensor: string; avg: number; max: number }[];
+  timeline: { timestamp: string; cpu: number | null; memory: number | null; sessions: number | null }[];
+}
+
+export interface AnalyticsReportData {
+  'wan-sla': WanSlaRow[];
+  'top-devices': HistoricalDeviceRow[];
+  'top-apps': HistoricalAppRow[];
+  'new-devices': NewDeviceRow[];
+  threats: ThreatReport;
+  system: SystemReport;
+}
+
+export interface AnalyticsResponse<R extends AnalyticsReportName = AnalyticsReportName> {
+  report: R;
+  range: TimeRange;
+  start: string;
+  generatedAt: string;
+  data: AnalyticsReportData[R];
+}
 

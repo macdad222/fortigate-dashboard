@@ -5,9 +5,11 @@
 import { ToolDeclaration, ToolParameterProperty, VoiceProvider } from './base-types';
 
 /**
- * Convert internal tool declarations to Gemini format
+ * Convert internal tool declarations to Gemini format.
+ * includeBehavior must only be set for models with asynchronous function
+ * calling (Gemini 4 Live); older Live models reject the field.
  */
-export function toGeminiTools(tools: ToolDeclaration[]): any[] {
+export function toGeminiTools(tools: ToolDeclaration[], options: { includeBehavior?: boolean } = {}): any[] {
   const typeMap: Record<string, string> = {
     'string': 'STRING',
     'number': 'NUMBER',
@@ -17,15 +19,17 @@ export function toGeminiTools(tools: ToolDeclaration[]): any[] {
   };
 
   return tools.map(tool => {
+    const behavior = options.includeBehavior && tool.behavior ? { behavior: tool.behavior } : {};
     const propEntries = Object.entries(tool.parameters.properties);
     // Omit parameters entirely when there are no properties — Gemini 3.1 is
     // strict and rejects empty parameters objects.
     if (propEntries.length === 0) {
-      return { name: tool.name, description: tool.description };
+      return { name: tool.name, description: tool.description, ...behavior };
     }
     return {
       name: tool.name,
       description: tool.description,
+      ...behavior,
       parameters: {
         type: typeMap['object'],
         properties: Object.fromEntries(
