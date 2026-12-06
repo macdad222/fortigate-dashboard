@@ -90,6 +90,7 @@ export default function Dashboard() {
     openai?: string
   }>({})
   const [voiceProvider, setVoiceProvider] = useState<VoiceProvider>('gemini')
+  const [voiceVoice, setVoiceVoice] = useState<string>('')
   const [enableVoiceAgent, setEnableVoiceAgent] = useState<boolean>(true)
   
   // Initialize lastUpdated on client only to avoid hydration mismatch
@@ -112,6 +113,7 @@ export default function Dashboard() {
             openai: data.openaiApiKey || '',
           })
           setVoiceProvider(data.voiceProvider || 'gemini')
+          setVoiceVoice(data.voiceVoice || '')
           setEnableVoiceAgent(data.enableVoiceAgent !== false)
         }
       } catch (err) {
@@ -357,6 +359,7 @@ export default function Dashboard() {
         <VoiceAgent
           apiKeys={voiceApiKeys}
           defaultProvider={voiceProvider}
+          voiceVoice={voiceVoice}
           getDashboardData={getDashboardData}
           getTrendData={getTrendData}
           onTimeRangeChange={handleTimeRangeChange}

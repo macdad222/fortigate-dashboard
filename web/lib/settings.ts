@@ -99,6 +99,7 @@ export interface AppSettings {
   grokApiKey: string;
   openaiApiKey: string;
   voiceProvider: VoiceProviderSetting;
+  voiceVoice: string;
   enableVoiceAgent: boolean;
   enableAuth: boolean;
   enableHttps: boolean;
@@ -113,6 +114,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   grokApiKey: '',
   openaiApiKey: '',
   voiceProvider: 'gemini',
+  voiceVoice: '',
   enableVoiceAgent: true,
   enableAuth: true,
   enableHttps: false,

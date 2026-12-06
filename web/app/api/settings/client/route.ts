@@ -29,6 +29,7 @@ export async function GET() {
       grokApiKey: grokKey,
       openaiApiKey: openaiKey,
       voiceProvider: settings.voiceProvider || 'gemini',
+      voiceVoice: settings.voiceVoice || '',
       enableVoiceAgent: settings.enableVoiceAgent,
     });
   } catch (error) {
@@ -39,6 +40,7 @@ export async function GET() {
       grokApiKey: envGrokKey,
       openaiApiKey: envOpenAIKey,
       voiceProvider: 'gemini' as VoiceProviderSetting,
+      voiceVoice: '',
       enableVoiceAgent: true,
     });
   }

@@ -69,6 +69,11 @@ export interface UseVoiceAgentProps {
    * Default provider to use (defaults to 'gemini')
    */
   defaultProvider?: VoiceProvider;
+
+  /**
+   * Voice name override (from settings). Falls back to provider default if empty.
+   */
+  voiceVoice?: string;
   
   /**
    * Function to get current dashboard data
@@ -167,6 +172,7 @@ You have access to tools that query real-time dashboard data. Use them to provid
 export function useVoiceAgent({
   apiKeys,
   defaultProvider = 'gemini',
+  voiceVoice,
   getDashboardData,
   getTrendData,
   onTimeRangeChange,
@@ -273,7 +279,7 @@ export function useVoiceAgent({
     const config: VoiceAgentConfig = {
       apiKey,
       systemInstruction: SYSTEM_INSTRUCTION,
-      voiceName: DEFAULT_VOICES[provider],
+      voiceName: voiceVoice || DEFAULT_VOICES[provider],
       tools: voiceAgentTools,
     };
 

@@ -147,6 +147,12 @@ export class GeminiVoiceAgent implements IVoiceAgent {
             console.log(`Gemini Live API Connected (${model})`);
             this.setupAudioInput(stream);
             callbacks.onOpen();
+
+            // Prompt the agent to greet the user on connect
+            this.sessionPromise?.then((session) => {
+              session.sendRealtimeInput({ text: 'Say hello and briefly introduce yourself.' });
+            });
+
             resolve();
           },
           onmessage: async (message: LiveServerMessage) => {

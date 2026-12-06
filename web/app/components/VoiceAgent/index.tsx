@@ -10,6 +10,7 @@ import type { DashboardData, TrendData, TimeRange } from '@/lib/types';
 interface VoiceAgentProps {
   apiKeys: ProviderApiKeys;
   defaultProvider?: VoiceProvider;
+  voiceVoice?: string;
   getDashboardData: () => DashboardData | null;
   getTrendData: () => TrendData | null;
   onTimeRangeChange?: (range: TimeRange) => void;
@@ -23,6 +24,7 @@ interface VoiceAgentProps {
 export function VoiceAgent({
   apiKeys,
   defaultProvider = 'gemini',
+  voiceVoice,
   getDashboardData,
   getTrendData,
   onTimeRangeChange,
@@ -33,6 +35,7 @@ export function VoiceAgent({
   const [state, actions] = useVoiceAgent({
     apiKeys,
     defaultProvider,
+    voiceVoice,
     getDashboardData,
     getTrendData,
     onTimeRangeChange,
