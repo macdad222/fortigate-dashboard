@@ -33,8 +33,10 @@ export function realtime(
     setup: { type: 'session.update', session: settings },
     ready(message) {
       const actual = message.session?.model;
-      // OpenAI can resolve an alias to a dated snapshot.
-      if (actual && actual !== model && !actual.startsWith(`${model}-20`)) {
+      // xAI may echo its current alias. Only OpenAI resolves to dated snapshots.
+      const alias = model === 'grok-voice-3.0' && actual === 'grok-voice-latest';
+      const snapshot = model.startsWith('gpt-') && actual?.startsWith(`${model}-20`);
+      if (actual && actual !== model && !alias && !snapshot) {
         throw new Error('Unexpected realtime model');
       }
       return message.type === 'session.updated';

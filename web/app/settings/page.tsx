@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { formatBytes, formatDuration } from '@/lib/format';
 import type { StorageHealth } from '@/app/api/health/storage/route';
+import { PROVIDER_VOICES, resolveVoice } from '@/lib/voice-agent/providers/voices';
 import {
   Database,
   Settings,
@@ -43,64 +44,6 @@ const PROVIDER_INFO: Record<VoiceProvider, { name: string; description: string; 
   gemini: { name: 'Google Gemini', description: 'Gemini Multimodal Live API', color: 'cyber-cyan' },
   grok: { name: 'xAI Grok', description: 'Grok Realtime Voice API', color: 'amber-500' },
   openai: { name: 'OpenAI', description: 'OpenAI Realtime API', color: 'green-500' },
-};
-
-const PROVIDER_VOICES: Record<VoiceProvider, { id: string; label: string }[]> = {
-  gemini: [
-    { id: 'Kore', label: 'Kore — Firm female' },
-    { id: 'Puck', label: 'Puck — Upbeat male' },
-    { id: 'Charon', label: 'Charon — Calm professional male' },
-    { id: 'Fenrir', label: 'Fenrir — Energetic male' },
-    { id: 'Aoede', label: 'Aoede — Relaxed female' },
-    { id: 'Leda', label: 'Leda — Youthful female' },
-    { id: 'Orus', label: 'Orus — Firm calm male' },
-    { id: 'Zephyr', label: 'Zephyr — Bright female' },
-    { id: 'Enceladus', label: 'Enceladus — Breathy male' },
-    { id: 'Iapetus', label: 'Iapetus — Clear male' },
-    { id: 'Umbriel', label: 'Umbriel — Easy-going male' },
-    { id: 'Algieba', label: 'Algieba — Smooth male' },
-    { id: 'Despina', label: 'Despina — Smooth female' },
-    { id: 'Erinome', label: 'Erinome — Clear female' },
-    { id: 'Algenib', label: 'Algenib — Raspy male' },
-    { id: 'Rasalgethi', label: 'Rasalgethi — Informative male' },
-    { id: 'Laomedeia', label: 'Laomedeia — Upbeat female' },
-    { id: 'Achernar', label: 'Achernar — Soft female' },
-    { id: 'Alnilam', label: 'Alnilam — Firm male' },
-    { id: 'Schedar', label: 'Schedar — Even-toned male' },
-    { id: 'Gacrux', label: 'Gacrux — Mature male' },
-    { id: 'Pulcherrima', label: 'Pulcherrima — Forward female' },
-    { id: 'Achird', label: 'Achird — Friendly male' },
-    { id: 'Zubenelgenubi', label: 'Zubenelgenubi — Casual male' },
-    { id: 'Vindemiatrix', label: 'Vindemiatrix — Gentle female' },
-    { id: 'Sadachbia', label: 'Sadachbia — Lively female' },
-    { id: 'Sadaltager', label: 'Sadaltager — Knowledgeable male' },
-    { id: 'Sulafat', label: 'Sulafat — Warm female' },
-    { id: 'Callirrhoe', label: 'Callirrhoe — Easy-going female' },
-    { id: 'Autonoe', label: 'Autonoe — Bright female' },
-  ],
-  grok: [
-    { id: 'Ara', label: 'Ara' },
-    { id: 'Rex', label: 'Rex' },
-    { id: 'Sal', label: 'Sal' },
-    { id: 'Eve', label: 'Eve' },
-    { id: 'Leo', label: 'Leo' },
-  ],
-  openai: [
-    { id: 'alloy', label: 'Alloy — Neutral' },
-    { id: 'echo', label: 'Echo — Male' },
-    { id: 'shimmer', label: 'Shimmer — Female' },
-    { id: 'ash', label: 'Ash — Soft male' },
-    { id: 'ballad', label: 'Ballad — Warm male' },
-    { id: 'coral', label: 'Coral — Warm female' },
-    { id: 'sage', label: 'Sage — Androgynous' },
-    { id: 'verse', label: 'Verse — Versatile' },
-  ],
-};
-
-const DEFAULT_VOICES: Record<VoiceProvider, string> = {
-  gemini: 'Kore',
-  grok: 'Sal',
-  openai: 'alloy',
 };
 
 function StoreSize({ name, store }: { name: string; store: StorageHealth['sqlite'] }) {
@@ -217,7 +160,7 @@ export default function SettingsPage() {
       const response = await fetch('/api/settings');
       if (response.ok) {
         const data = await response.json();
-        setSettings(data);
+        setSettings({ ...data, voiceVoice: resolveVoice(data.voiceProvider, data.voiceVoice) });
       }
     } catch (err) {
       console.error('Failed to fetch settings:', err);
@@ -533,7 +476,10 @@ export default function SettingsPage() {
                           <button
                             key={provider}
                             type="button"
-                            onClick={() => updateSettings({ voiceProvider: provider })}
+                            onClick={() => updateSettings({
+                              voiceProvider: provider,
+                              voiceVoice: resolveVoice(provider, settings.voiceVoice),
+                            })}
                             className={`p-4 rounded-lg border-2 text-left transition-all ${
                               isSelected
                                 ? 'border-cyber-green bg-cyber-green/10'
@@ -556,7 +502,7 @@ export default function SettingsPage() {
                       Agent Voice
                     </label>
                     <select
-                      value={settings.voiceVoice || DEFAULT_VOICES[settings.voiceProvider]}
+                      value={settings.voiceVoice}
                       onChange={(e) => updateSettings({ voiceVoice: e.target.value })}
                       className="w-full px-4 py-3 bg-slate-800/50 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-cyber-green/50 focus:ring-1 focus:ring-cyber-green/50 appearance-none"
                       style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2394a3b8' d='M6 8L1 3h10z'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center' }}

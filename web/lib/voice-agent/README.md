@@ -58,9 +58,10 @@ readiness. Each attempt has a 12-second deadline after microphone permission.
   failure. Waits for `setupComplete` on the constrained Live socket. Only the
   primary receives asynchronous tool behavior and `WHEN_IDLE` scheduling.
 - OpenAI: `gpt-realtime`, then `gpt-realtime-mini`. Uses the GA session schema.
-- Grok: the dedicated xAI realtime endpoint selects the voice model; the
-  dashboard identifies it as `grok-voice-agent`. Both Realtime providers wait
-  for `session.updated` and check the model when one is reported.
+- Grok: the WebSocket requests `grok-voice-3.0` and accepts that model or
+  its current alias `grok-voice-latest`. Legacy voice choices are mapped to
+  lowercase Grok IDs (for example, Gemini's Charon becomes `leo`). Both
+  Realtime providers wait for `session.updated` and check any reported model.
 
 Set `model` to an allowed fallback to start there. There is no cross-provider
 failover. `tools` accepts generic declarations; `onToolCall` returns a result

@@ -6,6 +6,7 @@ import type { AppSettings } from '../lib/settings';
 import type { VoiceAgentCallbacks } from '../lib/voice-agent/base-types';
 import { createVoiceAgent } from '../lib/voice-agent/providers';
 import { VOICE_MODELS } from '../lib/voice-agent/providers/models';
+import { resolveVoice } from '../lib/voice-agent/providers/voices';
 import { clientVoiceSettings, issueVoiceToken } from '../lib/voice-agent/providers/session.server';
 
 function replace(t: TestContext, name: string, value: unknown) {
@@ -24,7 +25,7 @@ test('flags only; no session cookie means no credential or upstream call', async
   } as AppSettings;
   assert.deepEqual(clientVoiceSettings(settings), {
     configured: { gemini: true, grok: true, openai: true },
-    voiceProvider: 'grok', voiceVoice: 'Sal', enableVoiceAgent: true,
+    voiceProvider: 'grok', voiceVoice: 'sal', enableVoiceAgent: true,
   });
   const fetch = t.mock.fn();
   replace(t, 'fetch', fetch);
@@ -114,6 +115,50 @@ function browser(t: TestContext, status = 200) {
 }
 
 const config = { systemInstruction: 'Read only.' };
+
+test('provider changes resolve legacy names and never send a different provider’s voice', () => {
+  const saved = { voiceProvider: 'grok', voiceVoice: 'Charon', enableVoiceAgent: true,
+    geminiApiKey: '', openaiApiKey: '', grokApiKey: '' } as AppSettings;
+  assert.equal(clientVoiceSettings(saved).voiceVoice, 'leo');
+  assert.equal(saved.voiceVoice, 'Charon');
+  assert.equal(resolveVoice('grok', 'Puck'), 'rex');
+  assert.equal(resolveVoice('grok', ' ARA '), 'ara');
+  assert.equal(resolveVoice('grok', 'unknown'), 'sal');
+  assert.equal(resolveVoice('gemini', 'Charon'), 'Charon');
+  assert.equal(resolveVoice('gemini', 'leo'), 'Kore');
+  assert.equal(resolveVoice('openai', 'Charon'), 'alloy');
+});
+
+test('Grok requests Voice 3.0 with Leo for legacy Charon and accepts the documented model alias', async t => {
+  const { callbacks, events, sockets, requests } = browser(t);
+  const agent = createVoiceAgent('grok');
+  const connecting = agent.connect({ ...config, voiceName: 'Charon' }, callbacks);
+  await tick();
+  const socket = sockets[0];
+  assert.deepEqual(requests, ['grok-voice-3.0']);
+  assert.equal(socket.url, 'wss://api.x.ai/v1/realtime?model=grok-voice-3.0');
+  socket.open();
+  assert.equal(socket.sent[0].session.voice, 'leo');
+  socket.message({ type: 'session.created', session: { model: 'grok-voice-3.0' } });
+  assert.deepEqual(events, []);
+  socket.message({ type: 'session.updated', session: { model: 'grok-voice-latest' } });
+  await connecting;
+  assert.deepEqual(events, ['open']);
+  assert.equal(agent.getActiveModel(), 'grok-voice-3.0');
+  await agent.disconnect();
+});
+
+test('Grok still rejects an unrelated model and releases the microphone', async t => {
+  const { callbacks, events, sockets, track } = browser(t);
+  const agent = createVoiceAgent('grok');
+  const rejected = assert.rejects(agent.connect(config, callbacks), /Voice setup failed for grok/);
+  await tick();
+  sockets[0].open();
+  sockets[0].message({ type: 'session.updated', session: { model: 'grok-voice-2.0' } });
+  await rejected;
+  assert.deepEqual(events, []);
+  assert.equal(track.stop.mock.callCount(), 1);
+});
 
 test('only accepted tool results become evidence; an interrupted tool cannot speak in the next turn', async t => {
   const { callbacks, sockets, events } = browser(t);

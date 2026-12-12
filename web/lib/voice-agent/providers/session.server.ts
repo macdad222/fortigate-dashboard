@@ -2,6 +2,7 @@
 import type { AppSettings } from '../../settings';
 import type { VoiceProvider } from '../base-types';
 import { isVoiceProvider } from './models';
+import { resolveVoice } from './voices';
 
 export function voiceKeys(settings: AppSettings): Record<VoiceProvider, string> {
   return {
@@ -13,10 +14,11 @@ export function voiceKeys(settings: AppSettings): Record<VoiceProvider, string> 
 
 export function clientVoiceSettings(settings: AppSettings) {
   const keys = voiceKeys(settings);
+  const provider = isVoiceProvider(settings.voiceProvider) ? settings.voiceProvider : 'gemini';
   return {
     configured: { gemini: !!keys.gemini, grok: !!keys.grok, openai: !!keys.openai },
-    voiceProvider: isVoiceProvider(settings.voiceProvider) ? settings.voiceProvider : 'gemini',
-    voiceVoice: settings.voiceVoice,
+    voiceProvider: provider,
+    voiceVoice: resolveVoice(provider, settings.voiceVoice),
     enableVoiceAgent: settings.enableVoiceAgent,
   };
 }
