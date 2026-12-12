@@ -25,6 +25,9 @@ export function useMonitorView() {
   const end = params.get('end') || undefined
   const wan = params.get('wan') || undefined
   const chart = params.get('chart') || (path === '/' ? 'bandwidth' : 'wan-sla')
+  const historyParams = new URLSearchParams(start && end ? { start, end } : { range })
+  if (wan) historyParams.set('interface', wan)
+  const historyQuery = historyParams.toString()
   function change(changes: Record<string, string | undefined>) {
     const next = new URLSearchParams(params.toString())
     for (const [key, value] of Object.entries(changes)) {
@@ -45,6 +48,7 @@ export function useMonitorView() {
   }
   return {
     view: { range, start, end, wan, chart }, change, refresh,
+    historyQuery, dashboard: path === '/',
     setRange: (range: TimeRange) => change({ range, start: undefined, end: undefined }),
     show: (href: string) => router.push(href),
   }

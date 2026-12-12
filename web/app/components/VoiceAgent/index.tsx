@@ -6,7 +6,7 @@ import { VoiceAgentPanel } from './VoiceAgentPanel';
 import { useVoiceAgent } from '@/lib/voice-agent/useVoiceAgent';
 import { VoiceProvider } from '@/lib/voice-agent/base-types';
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DashboardData } from '@/lib/types'
+import type { DashboardData, TrendData } from '@/lib/types'
 import { MonitorNotices } from '../MonitorNotices'
 import { useMonitorView, demo, liveData } from '../../useMonitorView'
 import { useDeviceNames } from '../../useDeviceNames'
@@ -24,7 +24,12 @@ interface Preferences {
  */
 export function VoiceAgent() {
   const client = useQueryClient()
-  const { view, setRange, refresh, show } = useMonitorView()
+  const { view, setRange, refresh, show, historyQuery, dashboard } = useMonitorView()
+  // Subscribe to the chart's existing cache without requesting a second
+  // history series. A rolling range is pinned to the last rendered response.
+  const { data: history } = useQuery<TrendData>({
+    queryKey: ['history', historyQuery], enabled: false,
+  })
   const { data: settings } = useQuery<Preferences>({
     queryKey: ['voice-settings'],
     queryFn: async () => {
@@ -41,7 +46,8 @@ export function VoiceAgent() {
   const [state, actions] = useVoiceAgent({
     defaultProvider,
     voiceVoice: settings?.voiceVoice,
-    view, show,
+    view: dashboard && history?.window ? { ...view, ...history.window, fixed: !!view.start } : view, show,
+    bandwidthChart: dashboard ? history?.bandwidthChart ?? null : undefined,
     getDashboardData: () => {
       const data = client.getQueryData<DashboardData>(['dashboard'])
       return data ? { ...data, wifiClients: data.wifiClients.map(named), topDevices: data.topDevices.map(named) } : null

@@ -27,7 +27,7 @@ import {
   SessionsSummary,
   HardwareSensors,
 } from './components/features'
-import type { DashboardData, TrendData, TimeRange } from '@/lib/types'
+import type { DashboardData, TrendData } from '@/lib/types'
 import {
   demoSystemStatus,
   demoInterfaces,
@@ -60,7 +60,7 @@ async function fetchDashboardData(): Promise<DashboardData> {
   return liveData()
 }
 
-async function fetchHistoryData(range: TimeRange): Promise<TrendData> {
+async function fetchHistoryData(query: string): Promise<TrendData> {
   if (USE_DEMO_DATA) {
     await new Promise(resolve => setTimeout(resolve, 300))
     return {
@@ -70,14 +70,13 @@ async function fetchHistoryData(range: TimeRange): Promise<TrendData> {
     }
   }
 
-  const response = await fetch(`/api/history?range=${range}`)
+  const response = await fetch(`/api/history?${query}`, { cache: 'no-store' })
   if (!response.ok) throw new Error('Failed to fetch history')
   return response.json()
 }
 
 export default function Dashboard() {
-  const { view, change, setRange: handleTimeRangeChange, refresh: handleRefresh } = useMonitorView()
-  const timeRange = view.range
+  const { view, change, historyQuery, setRange: handleTimeRangeChange, refresh: handleRefresh } = useMonitorView()
   // Fetch live dashboard data
   const {
     data: dashboardData,
@@ -91,12 +90,14 @@ export default function Dashboard() {
 
   // Fetch historical trend data
   const {
-    data: historyData,
+    data: historyData, error: historyError,
   } = useQuery({
-    queryKey: ['history', timeRange],
-    queryFn: () => fetchHistoryData(timeRange),
-    refetchInterval: 30000, // Refresh every 30 seconds
+    queryKey: ['history', historyQuery],
+    queryFn: () => fetchHistoryData(historyQuery),
+    refetchInterval: view.start ? false : 30000,
   })
+  const timeRange = historyData?.window?.range ?? view.range
+  const fixed = !!(view.start && view.end)
 
   const lastUpdated = dashboardData?.collectedAt ? new Date(dashboardData.collectedAt) : null
   const sources = dashboardData?.sources
@@ -186,10 +187,25 @@ export default function Dashboard() {
         </div>
 
         {/* Bandwidth Chart */}
-        <div className="xl:col-span-2">
+        <div className="xl:col-span-2 scroll-mt-4" id="bandwidth">
+          <div className="flex flex-wrap items-center gap-3 mb-2 text-xs text-slate-300">
+            <select aria-label="Bandwidth WAN" value={view.wan || ''}
+              className="rounded border border-navy-600 bg-navy-800 px-2 py-1"
+              onChange={event => change({ wan: event.target.value })}>
+              <option value="">All WANs</option>
+              {Object.values(INTERFACE_ALIASES).map(name => <option key={name}>{name}</option>)}
+            </select>
+            {fixed && <button className="text-cyber-cyan hover:underline" onClick={() => handleTimeRangeChange('24h')}>
+              {new Date(view.start!).toLocaleString()} – {new Date(view.end!).toLocaleString()} · Return to live
+            </button>}
+            {historyError && <span role="alert" className="text-amber-300">History unavailable for this interval.</span>}
+          </div>
           <BandwidthChart
             data={historyData?.bandwidth || []}
-            throughput={dashboardError ? null : dashboardData?.throughput}
+            chart={historyData?.bandwidthChart}
+            throughput={dashboardError || fixed ? null : dashboardData?.throughput}
+            interfaceName={view.wan}
+            historical={fixed}
             title="Network Bandwidth"
             timeRange={timeRange}
             onTimeRangeChange={handleTimeRangeChange}
@@ -227,7 +243,9 @@ export default function Dashboard() {
       <section id="trends" className="mb-8">
         <TrendCharts
           chart={view.chart}
-          timeRange={view.range}
+          timeRange={timeRange}
+          fixed={fixed}
+          wan={view.wan}
           onChartChange={chart => change({ chart })}
           bandwidthData={historyData?.bandwidth || []}
           sdwanData={historyData?.sdwan || []}

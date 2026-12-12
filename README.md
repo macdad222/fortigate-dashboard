@@ -27,6 +27,7 @@ The Voice AI Agent can:
 - Report on system health, CPU, memory, and uptime
 - Check SD-WAN status across all WAN interfaces
 - Report observed download/upload throughput, not ISP capacity or a speed test
+- Explain the displayed bandwidth chart, compare periods and check for unusual traffic per WAN
 - List observed WiFi clients and active switch ports separately
 - Rank devices and applications by sampled activity, not cumulative byte totals
 - Report security status and recent threats
@@ -36,6 +37,11 @@ The Voice AI Agent can:
 ### Example Voice Commands
 
 - *"What's my current download speed?"*
+- *"How much did we download yesterday across all WANs?"*
+- *"Compare Starlink usage this week with last week so far."*
+- *"Explain this bandwidth chart."* followed by *"Show me the download peak."*
+- *"At the download peak on this graph, how much was each WAN carrying?"*
+- *"Were there any unusual uploads overnight?"* followed by *"Which apps were active then?"*
 - *"How many devices are connected to the network?"*
 - *"What's the latency on my Starlink connection?"*
 - *"Show me the last 7 days of data"*
@@ -46,6 +52,10 @@ The Voice AI Agent can:
 - *"Did any new devices join the network today?"*
 - *"What changed overnight?"* followed by *"Show me the longer one."*
 - *"Why was my call choppy yesterday between 3 and 4 PM?"*
+
+The **Peaks** line and voice answers about the displayed chart use the same snapshot, rate labels and browser clock as the graph. The upper chart adds measured WAN rates at the same time. The lower chart shows each WAN's download line; those lines can peak at different times. Peaks are averages over the displayed bucket size, not instantaneous speeds or necessarily unusual traffic.
+
+Bandwidth answers use the chart's time window and WAN selection unless you specify another. Totals count observed counter changes. Comparisons require equal durations and at least 90% coverage in each period. Spike detection needs at least three comparable days from the preceding week on the same WAN. Device and app rankings show network-wide activity during that interval, not what caused a spike.
 
 ### WAN inbox and briefings
 
@@ -255,6 +265,8 @@ The dashboard normally requires a signed-in session after setup. Setup and authe
 **`/api/history`**:
 - `range`: Time range (`1h`, `6h`, `24h`, `7d`, `30d`, `90d`)
 - `interface`: Filter by interface name
+- `period`: `today`, `yesterday`, `overnight`, `this_week`, `last_week`, `this_month` or `last_month` in the home time zone (weeks start Monday). Alternatively supply ISO `start` and exclusive `end` timestamps, up to 90 days apart.
+- `mode`: Omit for chart points. `history`, `compare`, `anomalies` and `chart` return bandwidth summaries for configured WANs.
 
 **`/api/analytics`**:
 - `report`: `wan-sla`, `top-devices`, `top-apps`, `new-devices`, `threats` or `system`

@@ -1,10 +1,12 @@
 import { ToolDeclaration } from './base-types';
-import { TIME_RANGES, type DashboardData, type TimeRange, type AnalyticsReportName,
+import { TIME_RANGES, type DashboardData, type TimeRange, type TrendData, type AnalyticsReportName,
   type AnalyticsResponse, type ThreatReport, type SystemReport, type WanSlaRow } from '../types'
 import { classifyWanHealth, type WanInterval } from '../incidents'
 import { INTERFACE_ALIASES } from '../fortigate/aliases'
 import { formatBytes, formatDuration, formatNumber } from '../format'
 import { lastBriefingEnd } from '../briefing-cursor'
+import { bandwidthLink, peakLabel, type BandwidthFocus, type BandwidthTarget } from '../bandwidth'
+import type { bandwidthReport } from '../metrics/bandwidth'
 /**
  * Tools that read the live dashboard data already loaded in the browser
  */
@@ -39,7 +41,7 @@ const liveDashboardTools: ToolDeclaration[] = [
   },
   {
     name: 'get_bandwidth_stats',
-    description: 'Observed WAN throughput in bits per second, optionally by interface. Not a speed test.',
+    description: 'Current observed WAN throughput only. Use get_bandwidth_history for past usage, totals and peaks.',
     parameters: {
       type: 'object',
       properties: {
@@ -169,6 +171,10 @@ const liveDashboardTools: ToolDeclaration[] = [
 ];
 
 const history = {
+  get_bandwidth_history: ['history', 'Historical WAN download and upload bytes, chart averages and peak times, overall and per WAN.'],
+  compare_bandwidth: ['compare', 'Compare traffic to the preceding interval. Use today, this_week or this_month for calendar-to-date comparisons.'],
+  get_bandwidth_anomalies: ['anomalies', 'Find unusual upload or download buckets versus the previous seven days on each WAN.'],
+  explain_bandwidth_chart: ['chart', 'Read calculated values on the dashboard: exact peak labels, times, WAN contributions at each peak and trend. For visible peaks, spikes or lines, omit range and timestamps.'],
   get_wan_sla_report: ['wan-sla', 'WAN probe reliability, loss, latency, coverage and longest incidents.'],
   get_historical_top_devices: ['top-devices', 'Sampled device activity rankings, not byte totals.'],
   get_historical_top_apps: ['top-apps', 'Sampled application rankings over time.'],
@@ -179,21 +185,30 @@ const history = {
   explain_call_quality: ['quality', 'Compare loss, jitter and concurrent traffic for a call. Correlations only.'],
 } as const
 
+const focusProperty = {
+  type: 'string' as const,
+  enum: ['window', 'download_peak', 'upload_peak', 'spike', 'previous'],
+  description: 'Use a time interval from the last bandwidth answer. For a detected anomaly use spike; for highest download use download_peak.',
+}
+
 export const voiceAgentTools: ToolDeclaration[] = [
   ...liveDashboardTools.map(tool => ({ ...tool, behavior: 'BLOCKING' as const })),
   ...Object.entries(history).map(([name, [, description]]): ToolDeclaration => ({
     name, description, behavior: 'NON_BLOCKING',
     parameters: { type: 'object', required: [], properties: {
-      range: { type: 'string', enum: [...TIME_RANGES, 'today', 'yesterday', 'overnight', ...(name === 'get_briefing' ? ['since'] : [])],
+      range: { type: 'string', enum: [...TIME_RANGES, 'today', 'yesterday', 'overnight', 'this_week', 'last_week',
+        'this_month', 'last_month', ...(name === 'get_briefing' ? ['since'] : [])],
         description: 'Omit to use the visible interval. Yesterday means the previous home calendar day.' },
       start: { type: 'string', description: 'Optional ISO start with date and time, home clock unless offset given. Supply end too.' },
       end: { type: 'string', description: 'Exclusive ISO end with date and time.' },
-      interface_name: { type: 'string', description: 'Optional WAN name' },
+      interface_name: { type: 'string', description: 'Optional WAN name or all for all configured WANs. Device and app rankings are network-wide.' },
+      ...(name === 'get_historical_top_devices' || name === 'get_historical_top_apps' ? { focus: focusProperty } : {}),
       limit: { type: 'number', description: 'Number of ranked results' },
     } },
   })),
-  { name: 'show_evidence', behavior: 'BLOCKING', description: 'Open the last result in Insights. For "the longer one" use incident 1; incidents are longest first.',
+  { name: 'show_evidence', behavior: 'BLOCKING', description: 'Open the last chart or report. Use focus for a specific bandwidth peak, spike or previous comparison. For the longest WAN incident use incident 1.',
     parameters: { type: 'object', required: [], properties: {
+      focus: focusProperty,
       incident: { type: 'number', description: 'One-based incident number, longest first. Omit for entire answer window.' },
     } } },
 ]
@@ -206,11 +221,13 @@ export interface Evidence {
   href: string
   summary: string
   incidents?: WanInterval[]
+  targets?: Partial<Record<BandwidthTarget, BandwidthFocus>>
   briefing?: boolean
 }
 export interface ToolHandlers {
   getDashboardData: () => DashboardData | null
-  view: { range: TimeRange; start?: string; end?: string; wan?: string; chart: string }
+  bandwidthChart?: TrendData['bandwidthChart'] | null
+  view: { range: TimeRange; start?: string; end?: string; wan?: string; chart: string; fixed?: boolean }
   changeTimeRange: (range: TimeRange) => void
   refreshDashboard: () => void
   show: (href: string) => void
@@ -239,11 +256,53 @@ function activity(report: ThreatReport, severity?: unknown) {
     summary: `${total} recorded events, ${report.counts.blocked} explicitly blocked. Rolling logs can miss events.` }
 }
 
+function displayedChart(chart: NonNullable<TrendData['bandwidthChart']>, wan?: string): Result {
+  const { start, end, range, bucketSeconds, coverage } = chart
+  // The upper chart sums simultaneous measurements. The lower chart shows
+  // individual download lines, whose maxima may occur at different times.
+  const single = wan && !chart.wan ? chart.links.find(link => link.name === wan) : undefined
+  const totals = single ?? chart.totals
+  const targets: Evidence['targets'] = single ? {} : chart.targets
+  const peaks = (['download', 'upload'] as const).map(key => {
+    const peak = totals[key]?.peak
+    if (!peak) return `${key} unavailable`
+    if (single) targets[`${key}_peak`] = { start: peak.start, end: peak.end, wan }
+    return `${key} ${peakLabel(peak)}`
+  })
+  const summary = `${wan || 'All WANs'} chart peaks (${bucketSeconds / 60}-minute averages): ${peaks.join('; ')}.`
+  const href = bandwidthLink({ start, end, wan })
+  const links = (single ? [single] : chart.links).map(link => ({
+    ...link, downloadPeakLabel: link.download && peakLabel(link.download.peak),
+    uploadPeakLabel: link.upload && peakLabel(link.upload.peak),
+  }))
+  return {
+    start, end, range, wan, bucketSeconds, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    totals, links, summary, coverage,
+    ...(!single && { atPeak: chart.atPeak, trend: chart.trend, busiest: chart.busiest }),
+    evidence: { source: 'Displayed bandwidth chart', start, end, summary, coverage, href, targets },
+  }
+}
+
 async function historical(name: keyof typeof history, args: Args, handlers: ToolHandlers, wan?: string): Promise<Result> {
   const [report] = history[name]
-  const { view } = handlers
+  const { view, bandwidthChart: chart } = handlers
+  if (report === 'chart' || report === 'history') {
+    const visible = !args.start && !args.end && !args.range
+    const matches = chart && (visible || (args.start === chart.start && args.end === chart.end)
+      || (!args.start && !args.end && args.range === chart.range && !view.fixed))
+    if (matches && (!chart.wan || chart.wan === wan)) return displayedChart(chart, wan)
+    if (report === 'chart' && visible && chart === null) {
+      return { summary: 'The displayed bandwidth chart has not loaded. Do not substitute current speeds.' }
+    }
+  }
   const params = new URLSearchParams()
-  if (args.start || args.end) {
+  const ranking = report === 'top-devices' || report === 'top-apps'
+  if (ranking && args.focus) {
+    const focus = args.focus === 'window' ? handlers.lastEvidence : handlers.lastEvidence?.targets?.[args.focus as BandwidthTarget]
+    if (!focus?.start || !focus.end) return { summary: 'No matching bandwidth interval. Ask for a bandwidth report first.' }
+    params.set('start', focus.start)
+    params.set('end', focus.end)
+  } else if (args.start || args.end) {
     params.set('start', String(args.start))
     params.set('end', String(args.end))
   } else if (!args.range && view.start && view.end && report !== 'briefing') {
@@ -258,6 +317,17 @@ async function historical(name: keyof typeof history, args: Args, handlers: Tool
       else params.set('period', '24h')
     }
   }
+  if (report === 'history' || report === 'compare' || report === 'anomalies' || report === 'chart') {
+    if (report === 'chart' && !chart && view.chart !== 'bandwidth' && !args.range && !args.start) {
+      return { summary: `The selected chart is ${view.chart}. Use its corresponding tool or ask for bandwidth history.` }
+    }
+    params.set('mode', report)
+    if (wan) params.set('interface', wan)
+    const info = await read<Awaited<ReturnType<typeof bandwidthReport>>>(`/api/history?${params}`)
+    const { start, end, summary, coverage, href, targets } = info
+    return { ...info, evidence: { source: 'DuckDB · WAN bandwidth', start, end, summary, coverage, href, targets } }
+  }
+  if (ranking) wan = undefined
   if (wan) params.set('wan', wan)
   if (report === 'briefing' || report === 'quality') {
     params.set('mode', report)
@@ -272,6 +342,7 @@ async function historical(name: keyof typeof history, args: Args, handlers: Tool
   const { data, start, end, coverage } = await read<AnalyticsResponse<AnalyticsReportName>>(`/api/analytics?${params}`)
   const evidence: Evidence = { source: `DuckDB · ${report}`, start, end, coverage,
     href: link(start, end, report, wan), summary: '' }
+  if (ranking && args.focus) evidence.targets = handlers.lastEvidence?.targets
   let result: Result
   if (report === 'wan-sla') {
     const rows = (data as WanSlaRow[]).filter(row => !wan || row.interface === wan)
@@ -295,7 +366,7 @@ async function historical(name: keyof typeof history, args: Args, handlers: Tool
     result = { rows: rows.slice(0, 20), summary: report === 'new-devices'
       ? `${rows.length} confirmed devices first observed in this window (up to 200).`
       : first && 'avgSentBytes' in first
-        ? `Highest sampled activity: ${'ip' in first ? first.hostname || first.ip : first.name}, ${formatBytes(first.avgSentBytes + first.avgRcvdBytes)} per poll, not total transfer.`
+        ? `Highest network-wide sampled activity: ${'ip' in first ? first.hostname || first.ip : first.name}, ${formatBytes(first.avgSentBytes + first.avgRcvdBytes)} per poll. Not total transfer or proof of what caused a spike.`
         : 'No matching activity samples.' }
   }
   return { ...result, evidence: { ...evidence, summary: result.summary } }
@@ -362,12 +433,18 @@ function live(name: string, args: Args, data: DashboardData, wan?: string): Resu
 }
 
 export async function executeToolCall(name: string, args: Args, handlers: ToolHandlers): Promise<Result> {
-  if (name === 'get_current_view') return { view: handlers.view, summary: `Selected chart: ${handlers.view.chart}.` }
+  if (name === 'get_current_view') {
+    const { view, bandwidthChart } = handlers
+    if (bandwidthChart && view.chart === 'bandwidth') return { view, ...displayedChart(bandwidthChart, bandwidthChart.wan) }
+    return { view, summary: `Selected chart: ${view.chart}.` }
+  }
   if (name === 'show_evidence') {
     const evidence = handlers.lastEvidence
     const incident = evidence?.incidents?.[Number(args.incident) - 1]
-    if (!evidence || (args.incident && !incident)) return { summary: 'No matching interval to show.' }
-    handlers.show(incident ? link(incident.start, incident.end, 'wan-sla', incident.interface) : evidence.href)
+    const focused = args.focus && args.focus !== 'window'
+    const target = evidence?.targets?.[args.focus as BandwidthTarget]
+    if (!evidence || (args.incident && !incident) || (focused && !target?.start)) return { summary: 'No matching interval to show.' }
+    handlers.show(target ? bandwidthLink(target) : incident ? link(incident.start, incident.end, 'wan-sla', incident.interface) : evidence.href)
     return { summary: 'Opened the referenced interval.' }
   }
   if (name === 'change_time_range' && TIME_RANGES.includes(args.range as TimeRange)) {
@@ -380,9 +457,13 @@ export async function executeToolCall(name: string, args: Args, handlers: ToolHa
   }
   const data = handlers.getDashboardData()
   if (data?.demo) return { summary: 'Demo mode. No live network claims are available.' }
-  const filter = String(args.interface_name || handlers.view.wan || '').toLowerCase()
-  const wan = Object.values(INTERFACE_ALIASES).find(n => n.toLowerCase().includes(filter))
-  if (filter && !wan) return { summary: 'No matching configured WAN.' }
+  const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]/g, '')
+  const requested = normalize(String(args.interface_name || handlers.view.wan || ''))
+  const filter = ['all', 'allwans'].includes(requested) ? '' : requested
+  const matches = Object.entries(INTERFACE_ALIASES).filter(([raw, label]) =>
+    normalize(raw) === filter || normalize(label).includes(filter))
+  const wan = matches.find(([raw]) => normalize(raw) === filter)?.[1] ?? (matches.length === 1 ? matches[0][1] : undefined)
+  if (filter && !wan) return { summary: 'No unique matching configured WAN. Ask which WAN to use.' }
   if (Object.hasOwn(history, name)) return historical(name as keyof typeof history, args, handlers, filter ? wan : undefined)
   if (!data?.collectedAt || !data.system || !(Date.now() - Date.parse(data.collectedAt) <= 90000)) {
     return { summary: 'Live data unavailable or stale. Refresh before drawing conclusions.' }

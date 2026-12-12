@@ -3,7 +3,6 @@ import type {
   AnalyticsReportData,
   AnalyticsReportName,
   AnalyticsResponse,
-  BandwidthRecord,
   ClientCountRecord,
   HistoricalAppRow,
   SDWanRecord,
@@ -14,11 +13,13 @@ import type {
 } from '@/lib/types'
 import { INTERFACE_ALIASES, interfaceDisplayName, interfaceRawName } from '@/lib/fortigate/aliases'
 import { queryRows, withConnection } from './db'
-import { RETENTION_DAYS } from './maintenance'
+import { rollupSplit } from './maintenance'
 import { interfaceRatesCte } from './sql'
 import { wanSlaReport } from './incidents'
 import { topDevicesReport, newDevicesReport } from './inventory'
 import { threatsReport } from './activity'
+import { bandwidthBuckets, bandwidthChart } from './bandwidth'
+import type { ReportWindow } from './windows'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -35,70 +36,11 @@ export function rangeStart(range: TimeRange, now = new Date()): Date {
   return new Date(now.getTime() - RANGES[range].ms)
 }
 
-// Raw rows older than the retention window only exist as hourly rollups. When
-// a range reaches past that point, history before the split comes from rollups.
-function rollupSplit(start: Date, now = new Date()): string | null {
-  const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * HOUR_MS)
-  cutoff.setUTCMinutes(0, 0, 0)
-  cutoff.setUTCHours(cutoff.getUTCHours() + 1)
-  return start < cutoff ? cutoff.toISOString() : null
-}
-
-async function bandwidthHistory(
-  connection: DuckDBConnection,
-  range: TimeRange,
-  start: string,
-  split: string | null,
-  rawInterface: string | null
-): Promise<BandwidthRecord[]> {
-  const bucket = RANGES[range].bucket
-  const sql = split
-    ? `WITH ${interfaceRatesCte('$3::TIMESTAMPTZ')},
-       hourly AS (
-         SELECT bucket, interface, rx_bytes, tx_bytes, avg_rx_rate, avg_tx_rate, samples
-         FROM interface_metrics_1h
-         WHERE bucket >= $1::TIMESTAMPTZ AND bucket < $3::TIMESTAMPTZ
-         UNION ALL
-         SELECT time_bucket(INTERVAL 1 HOUR, ts), interface, sum(rx_delta), sum(tx_delta), avg(rx_rate), avg(tx_rate), count(*)
-         FROM interface_rates
-         GROUP BY ALL
-       )
-       SELECT
-         time_bucket(INTERVAL '${bucket}', bucket) AS timestamp,
-         interface,
-         sum(rx_bytes) AS rx_bytes,
-         sum(tx_bytes) AS tx_bytes,
-         sum(avg_rx_rate * samples) / sum(samples) FILTER (WHERE avg_rx_rate IS NOT NULL) AS rx_rate,
-         sum(avg_tx_rate * samples) / sum(samples) FILTER (WHERE avg_tx_rate IS NOT NULL) AS tx_rate
-       FROM hourly
-       WHERE $2::VARCHAR IS NULL OR interface = $2
-       GROUP BY ALL
-       ORDER BY timestamp`
-    : `WITH ${interfaceRatesCte('$1::TIMESTAMPTZ')}
-       SELECT
-         time_bucket(INTERVAL '${bucket}', ts) AS timestamp,
-         interface,
-         sum(rx_delta) AS rx_bytes,
-         sum(tx_delta) AS tx_bytes,
-         avg(rx_rate) AS rx_rate,
-         avg(tx_rate) AS tx_rate
-       FROM interface_rates
-       WHERE $2::VARCHAR IS NULL OR interface = $2
-       GROUP BY ALL
-       ORDER BY timestamp`
-
-  const rows = await queryRows<Omit<BandwidthRecord, 'id'>>(
-    connection,
-    sql,
-    split ? [start, rawInterface, split] : [start, rawInterface]
-  )
-  return rows.map(row => ({ id: 0, ...row, interface: interfaceDisplayName(row.interface) }))
-}
-
 async function sdwanHistory(
   connection: DuckDBConnection,
   range: TimeRange,
   start: string,
+  end: string,
   split: string | null,
   rawInterface: string | null
 ): Promise<SDWanRecord[]> {
@@ -106,7 +48,7 @@ async function sdwanHistory(
   const hourly = split
     ? `SELECT bucket, interface, avg_latency AS latency, avg_jitter AS jitter, avg_packet_loss AS packet_loss, samples, up_samples
        FROM sdwan_metrics_1h
-       WHERE bucket >= $1::TIMESTAMPTZ AND bucket < $3::TIMESTAMPTZ
+       WHERE bucket >= $1::TIMESTAMPTZ AND bucket < $3::TIMESTAMPTZ AND bucket + INTERVAL 1 HOUR <= $4::TIMESTAMPTZ
        UNION ALL`
     : ''
   const rawStart = split ? '$3::TIMESTAMPTZ' : '$1::TIMESTAMPTZ'
@@ -125,7 +67,7 @@ async function sdwanHistory(
          count(*) AS samples,
          count(*) FILTER (WHERE status = 'up') AS up_samples
        FROM sdwan_metrics
-       WHERE ts >= ${rawStart}
+       WHERE ts >= ${rawStart} AND ts < ${split ? '$4' : '$3'}::TIMESTAMPTZ
        GROUP BY ALL
      )
      SELECT
@@ -139,7 +81,7 @@ async function sdwanHistory(
      WHERE $2::VARCHAR IS NULL OR interface = $2
      GROUP BY ALL
      ORDER BY timestamp`,
-    split ? [start, rawInterface, split] : [start, rawInterface]
+    split ? [start, rawInterface, split, end] : [start, rawInterface, end]
   )
   return rows.map(({ up_fraction, ...row }) => ({
     id: 0,
@@ -153,13 +95,14 @@ async function clientHistory(
   connection: DuckDBConnection,
   range: TimeRange,
   start: string,
+  end: string,
   split: string | null
 ): Promise<ClientCountRecord[]> {
   const bucket = RANGES[range].bucket
   const hourly = split
     ? `SELECT bucket, avg_wifi_clients AS wifi, avg_switch_clients AS switch, samples
        FROM client_counts_1h
-       WHERE bucket >= $1::TIMESTAMPTZ AND bucket < $2::TIMESTAMPTZ
+       WHERE bucket >= $1::TIMESTAMPTZ AND bucket < $2::TIMESTAMPTZ AND bucket + INTERVAL 1 HOUR <= $3::TIMESTAMPTZ
        UNION ALL`
     : ''
   const rawStart = split ? '$2::TIMESTAMPTZ' : '$1::TIMESTAMPTZ'
@@ -171,7 +114,7 @@ async function clientHistory(
        ${hourly}
        SELECT time_bucket(${rawBucket}, ts) AS bucket, avg(wifi_clients) AS wifi, avg(switch_clients) AS switch, count(*) AS samples
        FROM client_counts
-       WHERE ts >= ${rawStart}
+       WHERE ts >= ${rawStart} AND ts < ${split ? '$3' : '$2'}::TIMESTAMPTZ
        GROUP BY ALL
      )
      SELECT
@@ -181,22 +124,30 @@ async function clientHistory(
      FROM samples
      GROUP BY ALL
      ORDER BY timestamp`,
-    split ? [start, split] : [start]
+    split ? [start, split, end] : [start, end]
   )
   return rows.map(row => ({ id: 0, ...row }))
 }
 
-export async function getTrendData(range: TimeRange, interfaceName?: string): Promise<TrendData> {
-  const startDate = rangeStart(range)
-  const start = startDate.toISOString()
-  const split = rollupSplit(startDate)
+export async function getTrendData(range: TimeRange, interfaceName?: string, bounds?: ReportWindow): Promise<TrendData> {
+  const end = bounds?.end ?? new Date().toISOString()
+  const start = bounds?.start ?? rangeStart(range, new Date(end)).toISOString()
+  const split = rollupSplit(new Date(start))
   const rawInterface = interfaceName ? interfaceRawName(interfaceName) : null
 
-  return withConnection(async connection => ({
-    bandwidth: await bandwidthHistory(connection, range, start, split, rawInterface),
-    sdwan: await sdwanHistory(connection, range, start, split, rawInterface),
-    clients: await clientHistory(connection, range, start, split),
-  }))
+  return withConnection(async connection => {
+    const window = { start, end, range }
+    const buckets = await bandwidthBuckets(connection, window, rawInterface)
+    const wan = rawInterface ? interfaceDisplayName(rawInterface) : undefined
+    return {
+      window,
+      bandwidth: buckets.map(({ rxSeconds, txSeconds, rolled, ...point }) => point),
+      bandwidthChart: !wan || Object.values(INTERFACE_ALIASES).includes(wan)
+        ? bandwidthChart(buckets, window, wan) : undefined,
+      sdwan: await sdwanHistory(connection, range, start, end, split, rawInterface),
+      clients: await clientHistory(connection, range, start, end, split),
+    }
+  })
 }
 
 // Rank before filtering invalid deltas: after a reset, never substitute the

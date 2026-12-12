@@ -136,6 +136,37 @@ test('poll → DuckDB → reports → voice and interval bookmark, without a liv
   }
   assert.match((await executeToolCall('get_wifi_clients', {}, handlers)).summary, /unavailable/)
   assert.match((await executeToolCall('get_security_stats', {}, handlers)).summary, /3 explicitly blocked/)
+  const { GET: history } = await import('../app/api/history/route')
+  const route = (url: string) => history(new Request(new URL(url, 'http://localhost')))
+  const viaApi = t.mock.method(globalThis, 'fetch', route)
+  const chart = await (await route(`/api/history?${new URLSearchParams({ start, end, interface: 'FiberInternet' })}`)).json()
+  handlers.view = { ...chart.window, chart: 'bandwidth', wan: 'FiberInternet' }
+  const trend = await executeToolCall('explain_bandwidth_chart', {}, handlers)
+  assert.equal(trend.evidence?.start, start)
+  assert.equal(trend.evidence?.end, end)
+  assert.match(trend.summary, /120.00 MB/)
+  assert.match(trend.summary, /peak 8 Mbps/)
+  assert.equal(chart.bandwidth.reduce((n: number, row: { rx_bytes: number | null }) => n + (row.rx_bytes ?? 0), 0), 120000000)
+  handlers.bandwidthChart = chart.bandwidthChart
+  const plotted = await executeToolCall('explain_bandwidth_chart', {}, handlers)
+  assert.equal(plotted.evidence?.source, 'Displayed bandwidth chart')
+  assert.deepEqual(plotted.totals, trend.totals)
+  assert.equal(viaApi.mock.callCount(), 1)
+  handlers.lastEvidence = plotted.evidence
+  handlers.bandwidthChart = undefined
+  await executeToolCall('show_evidence', { focus: 'download_peak' }, handlers)
+  const peak = new URL(shown, 'http://localhost')
+  assert.equal(peak.hash, '#bandwidth')
+  const zoom = await (await route(`/api/history?${peak.searchParams}`)).json()
+  assert.equal(zoom.window.start, trend.evidence?.targets?.download_peak?.start)
+  assert.equal(zoom.window.end, trend.evidence?.targets?.download_peak?.end)
+  assert.equal(zoom.bandwidth.length, 1)
+  assert.equal(zoom.bandwidth[0].rx_rate, 1000000)
+  for (const bad of ['mode=invalid', 'mode=history&interface=internal', 'start=invalid', 'period=invalid']) {
+    assert.equal((await route(`/api/history?${bad}`)).status, 400)
+  }
+  viaApi.mock.restore()
+  handlers.view = { chart: 'bandwidth', range: '1h' }
   const shorter = { ...brief.incidents[0], minutes: 0.5, start: time(-60).toISOString(), end: time(-30).toISOString() }
   const { longestIncidents } = await import('../lib/metrics/monitor')
   t.mock.method(globalThis, 'fetch', async () => Response.json({

@@ -4,6 +4,14 @@ import { interfaceRatesCte } from './sql'
 
 export const RETENTION_DAYS = Math.max(1, Number(process.env.METRICS_RETENTION_DAYS) || 90)
 
+// Do not combine a partially retained raw hour with its hourly rollup.
+export function rollupSplit(start: Date, now = new Date()): string | null {
+  const cutoff = new Date(now.getTime() - RETENTION_DAYS * 86_400_000)
+  cutoff.setUTCMinutes(0, 0, 0)
+  cutoff.setUTCHours(cutoff.getUTCHours() + 1)
+  return start < cutoff ? cutoff.toISOString() : null
+}
+
 const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000
 const LAST_RUN_KEY = 'maintenance_last_run'
 // Exclusive end of the newest hour already rolled up

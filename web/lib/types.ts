@@ -274,6 +274,8 @@ export interface DashboardData {
 }
 
 export interface TrendData {
+  window?: { start: string; end: string; range: TimeRange };
+  bandwidthChart?: ReturnType<typeof import('./metrics/bandwidth').bandwidthChart>;
   bandwidth: BandwidthRecord[];
   sdwan: SDWanRecord[];
   clients: ClientCountRecord[];

@@ -6,6 +6,7 @@ import { X, Trash2, AlertCircle } from 'lucide-react';
 import { AudioVisualizer } from './AudioVisualizer';
 import { ConnectionState, VoiceProvider } from '@/lib/voice-agent';
 import type { TranscriptEntry } from '@/lib/voice-agent/useVoiceAgent';
+import { bandwidthLink } from '@/lib/bandwidth'
 
 const PROVIDER_LABELS: Record<VoiceProvider, string> = {
   gemini: 'Gemini',
@@ -166,7 +167,14 @@ export function VoiceAgentPanel({
                     <p>{new Date(item.start).toLocaleString()} – {new Date(item.end).toLocaleString()}</p>
                     <p>{item.summary}</p>
                     <p>{item.coverage}</p>
-                    <Link href={item.href} className="underline">Show chart</Link>
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      <Link href={item.href} className="underline">Show chart</Link>
+                      {Object.entries(item.targets ?? {}).map(([key, target]) => target && (
+                        <Link key={key} href={bandwidthLink(target)} className="underline capitalize">
+                          {key.replace('_', ' ')}
+                        </Link>
+                      ))}
+                    </div>
                   </details>
                 ))}
               </div>

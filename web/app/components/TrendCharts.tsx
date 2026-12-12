@@ -17,6 +17,7 @@ import { TrendingUp, Users, Activity } from 'lucide-react'
 import { format } from 'date-fns'
 import { TimeRangeSelector } from './TimeRangeSelector'
 import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
+import { chartTime, formatRate } from '@/lib/bandwidth'
 import type { BandwidthRecord, SDWanRecord, ClientCountRecord, TimeRange } from '@/lib/types'
 
 // SD-WAN interface names to filter for bandwidth
@@ -31,21 +32,14 @@ const INTERFACE_COLORS: Record<string, string> = {
 
 interface TrendChartsProps {
   timeRange: TimeRange
+  fixed?: boolean
+  wan?: string
   chart: string
   onChartChange: (chart: string) => void
   bandwidthData: BandwidthRecord[]
   sdwanData: SDWanRecord[]
   clientData: ClientCountRecord[]
   onTimeRangeChange?: (range: TimeRange) => void
-}
-
-function formatRate(bytesPerSec: number): string {
-  if (bytesPerSec === 0) return '0 bps'
-  const bitsPerSec = bytesPerSec * 8
-  const k = 1000
-  const sizes = ['bps', 'Kbps', 'Mbps', 'Gbps']
-  const i = Math.floor(Math.log(bitsPerSec) / Math.log(k))
-  return `${parseFloat((bitsPerSec / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`
 }
 
 function getTimeFormat(range: TimeRange): string {
@@ -56,7 +50,8 @@ function getTimeFormat(range: TimeRange): string {
 
 type SDWanMetric = 'latency' | 'jitter' | 'packet_loss'
 
-export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeChange, timeRange, chart, onChartChange }: TrendChartsProps) {
+export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeChange, timeRange, chart, onChartChange, fixed, wan }: TrendChartsProps) {
+  const interfaces = wan ? [wan] : SDWAN_INTERFACES
   const activeChart = chart === 'sdwan' || chart === 'clients' ? chart : 'bandwidth'
   const [sdwanMetric, setSdwanMetric] = useState<SDWanMetric>('latency')
 
@@ -147,7 +142,8 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
             </button>
           ))}
         </div>
-        <TimeRangeSelector value={timeRange} onChange={handleTimeRangeChange} />
+        {fixed ? <button className="text-sm text-cyber-cyan" onClick={() => handleTimeRangeChange('24h')}>Clear interval</button>
+          : <TimeRangeSelector value={timeRange} onChange={handleTimeRangeChange} />}
       </div>
 
       <div className="h-72">
@@ -174,7 +170,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
                   borderRadius: '8px',
                   color: '#e2e8f0'
                 }}
-                labelFormatter={(value) => format(new Date(value), 'MMM d, HH:mm:ss')}
+                labelFormatter={chartTime}
                 formatter={(value: number, name: string) => {
                   const [iface, direction] = name.split('_')
                   return [formatRate(value), `${iface} ${direction === 'rx' ? '↓' : '↑'}`]
@@ -186,14 +182,14 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
                   return `${iface} ${direction === 'rx' ? '↓' : '↑'}`
                 }}
               />
-              {SDWAN_INTERFACES.map((iface) => (
+              {interfaces.map((iface) => (
                 <Line
                   key={`${iface}_rx`}
                   type="monotone"
                   dataKey={`${iface}_rx`}
                   stroke={INTERFACE_COLORS[iface]}
                   strokeWidth={2}
-                  dot={false}
+                  dot={processedBandwidth.length === 1}
                   name={`${iface}_rx`}
                 />
               ))}
@@ -249,7 +245,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
                   <Legend 
                     formatter={(value) => value.split('_')[0]}
                   />
-                  {SDWAN_INTERFACES.map((iface) => (
+                  {interfaces.map((iface) => (
                     <Line
                       key={`${iface}_${sdwanMetric}`}
                       type="monotone"
