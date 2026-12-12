@@ -10,7 +10,12 @@ import { HistoricalTopList } from '../components/insights/HistoricalTopList'
 import { NewDevicesPanel } from '../components/insights/NewDevicesPanel'
 import { ThreatTimeline } from '../components/insights/ThreatTimeline'
 import { SystemTrend } from '../components/insights/SystemTrend'
-import type { AnalyticsReportName, AnalyticsResponse, TimeRange } from '@/lib/types'
+import type { AnalyticsReportName, AnalyticsResponse } from '@/lib/types'
+import type { WanInterval } from '@/lib/incidents'
+import { formatDuration, formatNumber } from '@/lib/format'
+import type { callQuality } from '@/lib/metrics/monitor'
+import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
+import { useMonitorView } from '../useMonitorView'
 
 const EXPORT_TABLES = [
   { value: 'sdwan_metrics', label: 'SD-WAN health' },
@@ -26,32 +31,56 @@ const EXPORT_TABLES = [
   { value: 'hardware_metrics', label: 'Hardware sensors' },
 ]
 
-async function fetchReport<R extends AnalyticsReportName>(report: R, range: TimeRange): Promise<AnalyticsResponse<R>> {
-  const response = await fetch(`/api/analytics?report=${report}&range=${range}`)
+async function fetchReport<R extends AnalyticsReportName>(report: R, bounds: string): Promise<AnalyticsResponse<R>> {
+  const response = await fetch(`/api/analytics?report=${report}&${bounds}`)
   if (!response.ok) throw new Error(`Failed to load ${report}`)
   return response.json()
 }
 
-function useReport<R extends AnalyticsReportName>(report: R, range: TimeRange) {
+function useReport<R extends AnalyticsReportName>(report: R, bounds: string) {
   return useQuery({
-    queryKey: ['analytics', report, range],
-    queryFn: () => fetchReport(report, range),
+    queryKey: ['analytics', report, bounds],
+    queryFn: () => fetchReport(report, bounds),
     refetchInterval: 60000,
   })
 }
 
 export default function InsightsPage() {
-  const [range, setRange] = useState<TimeRange>('24h')
+  const { view, change, setRange } = useMonitorView()
+  const { range, start, end, wan } = view
+  const bounds = new URLSearchParams(start && end ? { start, end } : { range }).toString()
   const [exportTable, setExportTable] = useState(EXPORT_TABLES[0].value)
 
-  const wanSla = useReport('wan-sla', range)
-  const topDevices = useReport('top-devices', range)
-  const topApps = useReport('top-apps', range)
-  const newDevices = useReport('new-devices', range)
-  const threats = useReport('threats', range)
-  const system = useReport('system', range)
+  const wanSla = useReport('wan-sla', bounds)
+  const topDevices = useReport('top-devices', bounds)
+  const topApps = useReport('top-apps', bounds)
+  const newDevices = useReport('new-devices', bounds)
+  const threats = useReport('threats', bounds)
+  const system = useReport('system', bounds)
+  const timeline = useQuery({
+    queryKey: ['timeline', bounds, wan],
+    refetchInterval: start ? false : 60000,
+    queryFn: async (): Promise<{ intervals: WanInterval[] }> => {
+      const params = new URLSearchParams(bounds)
+      if (wan) params.set('wan', wan)
+      const response = await fetch(`/api/monitor?mode=timeline&${params}`)
+      if (!response.ok) throw new Error('Timeline unavailable')
+      return response.json()
+    },
+  })
 
-  const hasError = [wanSla, topDevices, topApps, newDevices, threats, system].some(query => query.error)
+  const quality = useQuery({
+    enabled: view.chart === 'quality',
+    queryKey: ['analytics', 'quality', bounds, wan],
+    queryFn: async (): Promise<Awaited<ReturnType<typeof callQuality>>> => {
+      const params = new URLSearchParams(bounds)
+      if (wan) params.set('wan', wan)
+      const response = await fetch(`/api/monitor?mode=quality&${params}`)
+      if (!response.ok) throw new Error('Comparison unavailable')
+      return response.json()
+    },
+  })
+  const hasError = [wanSla, topDevices, topApps, newDevices, threats, system, timeline, quality].some(query => query.error)
 
   return (
     <div className="min-h-screen p-6">
@@ -74,8 +103,12 @@ export default function InsightsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <TimeRangeSelector value={range} onChange={setRange} />
-          <div className="flex items-center gap-2">
+          {start && end ? (
+            <button onClick={() => setRange('24h')} className="text-sm text-cyber-cyan">
+              {new Date(start).toLocaleString()} – {new Date(end).toLocaleString()} · Clear interval
+            </button>
+          ) : <TimeRangeSelector value={range} onChange={setRange} />}
+          {!start && <div className="flex items-center gap-2">
             <select
               value={exportTable}
               onChange={event => setExportTable(event.target.value)}
@@ -92,7 +125,7 @@ export default function InsightsPage() {
               <Download className="w-4 h-4" />
               CSV
             </a>
-          </div>
+          </div>}
         </div>
       </header>
 
@@ -102,17 +135,51 @@ export default function InsightsPage() {
         </div>
       )}
 
-      <section className="mb-6">
-        <WanSlaTable rows={wanSla.data?.data ?? []} isLoading={wanSla.isLoading} />
+      {view.chart === 'quality' && <section className="mb-6 card-glow p-5 text-sm" id="quality">
+        <h2 className="text-lg text-white">Probe quality and concurrent traffic</h2>
+        <p className="my-2 text-slate-400">{quality.data?.coverage} Utilization is the busier direction relative to port speed, not ISP capacity or proof of a call issue.</p>
+        {quality.data?.samples.map(row => (
+          <p className="py-1 text-slate-300" key={`${row.interface}:${row.probe}:${row.ts}`}>
+            {new Date(row.ts).toLocaleString()} · {row.interface} ({row.probe}) · {row.downSamples > 0 && 'Down samples · '}
+            Loss {formatNumber(row.lossPct)}% · Jitter {formatNumber(row.jitterMs)} ms ·
+            ↓ {formatNumber(row.downloadMbps)} / ↑ {formatNumber(row.uploadMbps)} Mbps · Port {formatNumber(row.portUtilizationPct)}%
+          </p>
+        ))}
+      </section>}
+      <section className="mb-6" id="wan-sla">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-lg text-white">Probe timeline</h2>
+          <select aria-label="WAN filter" value={wan || ''} onChange={event => change({ wan: event.target.value })}
+            className="rounded bg-navy-800 text-slate-200 p-2">
+            <option value="">All WANs</option>
+            {Object.values(INTERFACE_ALIASES).map(name => <option key={name}>{name}</option>)}
+          </select>
+        </div>
+        <div className="card-glow p-4 mb-4 max-h-64 overflow-y-auto text-sm">
+          <p className="text-xs text-slate-400 mb-3">A probe failure does not establish a household outage. Select an interval to inspect it.</p>
+          {timeline.isLoading ? 'Loading…' : !timeline.data?.intervals.length ? 'No incident intervals available.' :
+            timeline.data.intervals.slice().reverse().map(row => (
+              <Link key={`${row.interface}:${row.healthCheck}:${row.start}`}
+                href={`/insights?${new URLSearchParams({ start: row.start, end: row.end, wan: row.interface })}#wan-sla`}
+                className="flex gap-3 justify-between flex-wrap py-2 border-b border-navy-600 hover:text-white">
+                <span className="text-slate-400">{new Date(row.start).toLocaleString()} – {new Date(row.end).toLocaleString()}</span>
+                <span>{row.interface} · {row.healthCheck || 'legacy'}</span>
+                <span className={row.state === 'unknown' ? 'text-slate-400' : row.state === 'down' ? 'text-red-400' : 'text-amber-300'}>
+                  {row.state} · {formatDuration(row.minutes)}
+                </span>
+              </Link>
+            ))}
+        </div>
+        <WanSlaTable rows={wanSla.data?.data.filter(row => !wan || row.interface === wan) ?? []} isLoading={wanSla.isLoading} />
       </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
-        <HistoricalTopList
+        <div id="top-devices"><HistoricalTopList
           title="Top Devices"
           icon={<Monitor className="w-5 h-5 text-cyber-purple" />}
           isLoading={topDevices.isLoading}
           items={(topDevices.data?.data ?? []).map(device => ({
-            key: device.ip,
+            key: device.mac || device.ip,
             label: device.hostname || device.ip,
             sublabel: device.hostname ? device.ip : device.mac,
             avgSentBytes: device.avgSentBytes,
@@ -120,8 +187,8 @@ export default function InsightsPage() {
             presencePct: device.presencePct,
             avgSessions: device.avgSessions,
           }))}
-        />
-        <HistoricalTopList
+        /></div>
+        <div id="top-apps"><HistoricalTopList
           title="Top Applications"
           icon={<LayoutGrid className="w-5 h-5 text-cyber-purple" />}
           isLoading={topApps.isLoading}
@@ -134,18 +201,18 @@ export default function InsightsPage() {
             presencePct: app.presencePct,
             avgSessions: app.avgSessions,
           }))}
-        />
+        /></div>
       </div>
 
-      <section className="mb-6">
+      <section id="new-devices" className="mb-6">
         <NewDevicesPanel devices={newDevices.data?.data ?? []} isLoading={newDevices.isLoading} />
       </section>
 
-      <section className="mb-6">
+      <section id="threats" className="mb-6">
         <ThreatTimeline report={threats.data?.data} isLoading={threats.isLoading} />
       </section>
 
-      <section className="mb-6">
+      <section id="system" className="mb-6">
         <SystemTrend report={system.data?.data} isLoading={system.isLoading} />
       </section>
     </div>

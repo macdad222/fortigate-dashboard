@@ -3,6 +3,8 @@
 import { Activity, Wifi, AlertTriangle, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
 import type { SDWanHealth } from '@/lib/types'
+import { classifyWanHealth } from '@/lib/incidents'
+import { SDWAN_SLA } from '@/lib/metrics/sql'
 
 interface SDWanPanelProps {
   data: SDWanHealth[]
@@ -23,20 +25,8 @@ function getStatusIcon(status: string) {
 }
 
 function getHealthColor(value: number, type: 'latency' | 'jitter' | 'loss'): string {
-  if (type === 'latency') {
-    if (value < 50) return 'text-cyber-green'
-    if (value < 100) return 'text-cyber-yellow'
-    return 'text-cyber-red'
-  }
-  if (type === 'jitter') {
-    if (value < 10) return 'text-cyber-green'
-    if (value < 30) return 'text-cyber-yellow'
-    return 'text-cyber-red'
-  }
-  // packet loss
-  if (value < 1) return 'text-cyber-green'
-  if (value < 5) return 'text-cyber-yellow'
-  return 'text-cyber-red'
+  const target = { latency: SDWAN_SLA.latencyMs, jitter: SDWAN_SLA.jitterMs, loss: SDWAN_SLA.packetLossPct }[type]
+  return value > target ? 'text-cyber-red' : 'text-cyber-green'
 }
 
 function getHealthBar(value: number, max: number): number {
@@ -76,21 +66,21 @@ export function SDWanPanel({ data }: SDWanPanelProps) {
                 <span className="text-xs text-slate-500">({member.name})</span>
               </div>
               <div className="flex items-center gap-2">
-                {getStatusIcon(member.status)}
+                {getStatusIcon(classifyWanHealth(member) === 'healthy' ? 'up' : classifyWanHealth(member))}
                 <span className={clsx(
                   'text-xs font-medium uppercase',
-                  member.status.toLowerCase() === 'alive' || member.status.toLowerCase() === 'up' 
+                  classifyWanHealth(member) === 'healthy'
                     ? 'text-cyber-green' 
                     : member.status.toLowerCase() === 'dead' || member.status.toLowerCase() === 'down'
                     ? 'text-cyber-red'
                     : 'text-cyber-yellow'
                 )}>
-                  {member.status}
+                  {classifyWanHealth(member)}
                 </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
+            {['healthy', 'degraded'].includes(classifyWanHealth(member)) && <div className="grid grid-cols-3 gap-4">
               {/* Latency */}
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -103,7 +93,7 @@ export function SDWanPanel({ data }: SDWanPanelProps) {
                   <div
                     className={clsx(
                       'h-full rounded-full transition-all duration-500',
-                      member.latency < 50 ? 'bg-cyber-green' : member.latency < 100 ? 'bg-cyber-yellow' : 'bg-cyber-red'
+                      member.latency <= SDWAN_SLA.latencyMs ? 'bg-cyber-green' : 'bg-cyber-red'
                     )}
                     style={{ width: `${getHealthBar(member.latency, 200)}%` }}
                   />
@@ -122,7 +112,7 @@ export function SDWanPanel({ data }: SDWanPanelProps) {
                   <div
                     className={clsx(
                       'h-full rounded-full transition-all duration-500',
-                      member.jitter < 10 ? 'bg-cyber-green' : member.jitter < 30 ? 'bg-cyber-yellow' : 'bg-cyber-red'
+                      member.jitter <= SDWAN_SLA.jitterMs ? 'bg-cyber-green' : 'bg-cyber-red'
                     )}
                     style={{ width: `${getHealthBar(member.jitter, 50)}%` }}
                   />
@@ -141,13 +131,13 @@ export function SDWanPanel({ data }: SDWanPanelProps) {
                   <div
                     className={clsx(
                       'h-full rounded-full transition-all duration-500',
-                      member.packet_loss < 1 ? 'bg-cyber-green' : member.packet_loss < 5 ? 'bg-cyber-yellow' : 'bg-cyber-red'
+                      member.packet_loss <= SDWAN_SLA.packetLossPct ? 'bg-cyber-green' : 'bg-cyber-red'
                     )}
                     style={{ width: `${getHealthBar(member.packet_loss, 10)}%` }}
                   />
                 </div>
               </div>
-            </div>
+            </div>}
 
             {member.sla_targets_met && member.sla_targets_met.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1">

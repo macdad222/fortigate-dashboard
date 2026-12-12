@@ -1,6 +1,5 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, AlertCircle, Shield, Settings, BarChart3 } from 'lucide-react'
 import Link from 'next/link'
@@ -16,7 +15,8 @@ import {
   SecurityPanel,
   TopApplicationsPanel,
 } from './components'
-import { VoiceAgent } from './components/VoiceAgent'
+import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
+import { useMonitorView, liveData, demo as USE_DEMO_DATA } from './useMonitorView'
 // ============================================
 // MODULAR FEATURES - Comment out any import to disable that feature
 // ============================================
@@ -39,14 +39,12 @@ import {
   generateDemoClientHistory,
 } from '@/lib/demo-data'
 
-// Check if we should use demo data
-const USE_DEMO_DATA = process.env.NEXT_PUBLIC_USE_DEMO_DATA === 'true'
-
 async function fetchDashboardData(): Promise<DashboardData> {
   if (USE_DEMO_DATA) {
     // Simulate network delay
     await new Promise(resolve => setTimeout(resolve, 500))
     return {
+      demo: true,
       system: demoSystemStatus,
       interfaces: demoInterfaces,
       sdwan: demoSDWanHealth,
@@ -59,9 +57,7 @@ async function fetchDashboardData(): Promise<DashboardData> {
     }
   }
 
-  const response = await fetch('/api/fortigate')
-  if (!response.ok) throw new Error('Failed to fetch data')
-  return response.json()
+  return liveData()
 }
 
 async function fetchHistoryData(range: TimeRange): Promise<TrendData> {
@@ -79,57 +75,14 @@ async function fetchHistoryData(range: TimeRange): Promise<TrendData> {
   return response.json()
 }
 
-type VoiceProvider = 'gemini' | 'grok' | 'openai'
-
 export default function Dashboard() {
-  const [timeRange, setTimeRange] = useState<TimeRange>('24h')
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
-  const [voiceApiKeys, setVoiceApiKeys] = useState<{
-    gemini?: string
-    grok?: string
-    openai?: string
-  }>({})
-  const [voiceProvider, setVoiceProvider] = useState<VoiceProvider>('gemini')
-  const [voiceVoice, setVoiceVoice] = useState<string>('')
-  const [enableVoiceAgent, setEnableVoiceAgent] = useState<boolean>(true)
-  
-  // Initialize lastUpdated on client only to avoid hydration mismatch
-  useEffect(() => {
-    if (!lastUpdated) {
-      setLastUpdated(new Date())
-    }
-  }, [lastUpdated])
-
-  // Fetch client settings (API keys for voice providers)
-  useEffect(() => {
-    async function fetchClientSettings() {
-      try {
-        const response = await fetch('/api/settings/client')
-        if (response.ok) {
-          const data = await response.json()
-          setVoiceApiKeys({
-            gemini: data.geminiApiKey || '',
-            grok: data.grokApiKey || '',
-            openai: data.openaiApiKey || '',
-          })
-          setVoiceProvider(data.voiceProvider || 'gemini')
-          setVoiceVoice(data.voiceVoice || '')
-          setEnableVoiceAgent(data.enableVoiceAgent !== false)
-        }
-      } catch (err) {
-        console.error('Failed to fetch client settings:', err)
-        // API fetch failed - voice agent won't work without API key
-      }
-    }
-    fetchClientSettings()
-  }, [])
-
+  const { view, change, setRange: handleTimeRangeChange, refresh: handleRefresh } = useMonitorView()
+  const timeRange = view.range
   // Fetch live dashboard data
   const {
     data: dashboardData,
     isLoading: isLoadingDashboard,
     error: dashboardError,
-    refetch: refetchDashboard,
   } = useQuery({
     queryKey: ['dashboard'],
     queryFn: fetchDashboardData,
@@ -139,46 +92,16 @@ export default function Dashboard() {
   // Fetch historical trend data
   const {
     data: historyData,
-    isLoading: isLoadingHistory,
-    refetch: refetchHistory,
   } = useQuery({
     queryKey: ['history', timeRange],
     queryFn: () => fetchHistoryData(timeRange),
     refetchInterval: 30000, // Refresh every 30 seconds
   })
 
-  const handleRefresh = useCallback(() => {
-    refetchDashboard()
-    refetchHistory()
-    setLastUpdated(new Date())
-  }, [refetchDashboard, refetchHistory])
-
-  const handleTimeRangeChange = useCallback((range: TimeRange) => {
-    setTimeRange(range)
-  }, [])
-
-  // Callback to get current dashboard data for voice agent
-  const getDashboardData = useCallback(() => {
-    return dashboardData || null
-  }, [dashboardData])
-
-  // Callback to get trend data (bandwidth history) for voice agent
-  const getTrendData = useCallback(() => {
-    return historyData || null
-  }, [historyData])
-
-  // Update lastUpdated when data changes
-  useEffect(() => {
-    if (dashboardData) {
-      setLastUpdated(new Date())
-    }
-  }, [dashboardData])
-
-  // Filter to show only the three SD-WAN interfaces
-  const SDWAN_INTERFACES = ['FiberInternet', 'SpectrumInternet', 'Starlink']
-  const wanInterfaces = dashboardData?.interfaces.filter(
-    (i) => SDWAN_INTERFACES.includes(i.name)
-  ) || []
+  const lastUpdated = dashboardData?.collectedAt ? new Date(dashboardData.collectedAt) : null
+  const sources = dashboardData?.sources
+  const missing = Object.entries(sources ?? {}).filter(([, status]) => !status.ok)
+  const wanInterfaces = dashboardData?.interfaces.filter(i => Object.values(INTERFACE_ALIASES).includes(i.name)) ?? []
 
   return (
     <div className="min-h-screen p-6">
@@ -228,6 +151,9 @@ export default function Dashboard() {
           </Link>
         </div>
       </header>
+      {missing.length > 0 && <p role="status" className="mb-4 text-sm text-amber-300">
+        Unavailable: {missing.map(([name, status]) => `${name} (last success: ${status.lastSuccess ? new Date(status.lastSuccess).toLocaleTimeString() : 'unknown'})`).join(', ')}
+      </p>}
 
       {/* Error State */}
       {dashboardError && (
@@ -246,8 +172,9 @@ export default function Dashboard() {
       <section className="mb-8">
         <SystemOverview
           system={dashboardData?.system || null}
-          wifiClientCount={dashboardData?.wifiClients.length || 0}
-          switchClientCount={dashboardData?.switchClients.length || 0}
+          resourcesAvailable={sources?.resources?.ok !== false}
+          wifiClientCount={sources?.wifi?.ok === false ? undefined : dashboardData?.wifiClients.length}
+          switchClientCount={sources?.switches?.ok === false ? undefined : dashboardData?.switchClients.length}
         />
       </section>
 
@@ -262,6 +189,7 @@ export default function Dashboard() {
         <div className="xl:col-span-2">
           <BandwidthChart
             data={historyData?.bandwidth || []}
+            throughput={dashboardError ? null : dashboardData?.throughput}
             title="Network Bandwidth"
             timeRange={timeRange}
             onTimeRangeChange={handleTimeRangeChange}
@@ -273,7 +201,7 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         <SecurityPanel
           stats={dashboardData?.security || null}
-          recentThreats={dashboardData?.recentThreats || []}
+          activity={dashboardData?.activity}
         />
         <TopApplicationsPanel
           applications={dashboardData?.topApplications || []}
@@ -296,8 +224,11 @@ export default function Dashboard() {
       )}
 
       {/* Historical Trends */}
-      <section className="mb-8">
+      <section id="trends" className="mb-8">
         <TrendCharts
+          chart={view.chart}
+          timeRange={view.range}
+          onChartChange={chart => change({ chart })}
           bandwidthData={historyData?.bandwidth || []}
           sdwanData={historyData?.sdwan || []}
           clientData={historyData?.clients || []}
@@ -307,8 +238,8 @@ export default function Dashboard() {
 
       {/* Client Tables */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-8">
-        <WifiClientsTable clients={dashboardData?.wifiClients || []} />
-        <SwitchClientsTable clients={dashboardData?.switchClients || []} />
+        {sources?.wifi?.ok === false ? <p>WiFi clients unavailable</p> : <WifiClientsTable clients={dashboardData?.wifiClients || []} />}
+        {sources?.switches?.ok === false ? <p>Switch ports unavailable</p> : <SwitchClientsTable clients={dashboardData?.switchClients || []} />}
       </div>
 
       {/* ============================================
@@ -362,18 +293,6 @@ export default function Dashboard() {
         </div>
       </footer>
 
-      {/* Voice Agent - Supports Gemini, Grok, and OpenAI */}
-      {enableVoiceAgent && (
-        <VoiceAgent
-          apiKeys={voiceApiKeys}
-          defaultProvider={voiceProvider}
-          voiceVoice={voiceVoice}
-          getDashboardData={getDashboardData}
-          getTrendData={getTrendData}
-          onTimeRangeChange={handleTimeRangeChange}
-          onRefreshRequest={handleRefresh}
-        />
-      )}
     </div>
   )
 }

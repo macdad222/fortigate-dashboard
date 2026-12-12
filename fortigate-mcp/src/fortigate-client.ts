@@ -1,5 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import https from 'https';
+import { normalizeSDWan, type SDWanHealth } from './sdwan.js';
+export type { SDWanHealth } from './sdwan.js';
 
 export interface FortiGateConfig {
   host: string;
@@ -31,16 +33,6 @@ export interface InterfaceStats {
   rx_packets: number;
   tx_errors: number;
   rx_errors: number;
-}
-
-export interface SDWanHealth {
-  name: string;
-  interface: string;
-  status: string;
-  latency: number;
-  jitter: number;
-  packet_loss: number;
-  sla_targets_met: string[];
 }
 
 export interface WifiClient {
@@ -152,26 +144,7 @@ export class FortiGateClient {
   async getSDWanHealth(): Promise<SDWanHealth[]> {
     try {
       const response = await this.client.get('/api/v2/monitor/virtual-wan/health-check');
-      const results = response.data.results || [];
-
-      const healthData: SDWanHealth[] = [];
-      
-      for (const healthCheck of results) {
-        const members = healthCheck.members || [];
-        for (const member of members) {
-          healthData.push({
-            name: healthCheck.name || 'Unknown',
-            interface: member.interface || 'Unknown',
-            status: member.status || 'unknown',
-            latency: member.latency || 0,
-            jitter: member.jitter || 0,
-            packet_loss: member.packet_loss || 0,
-            sla_targets_met: member.sla_targets_met || []
-          });
-        }
-      }
-
-      return healthData;
+      return normalizeSDWan(response.data);
     } catch (error) {
       console.error('Error fetching SD-WAN health:', error);
       throw error;

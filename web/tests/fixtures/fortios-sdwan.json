@@ -1,0 +1,37 @@
+[
+  {
+    "scenario": "multiple checks and links with partial outage",
+    "response": {
+      "results": {
+        "probe-a": {
+          "wan1": { "status": "up", "latency": 10.5, "jitter": 1.25, "packet_loss": 0, "sla_targets_met": ["1", "2"] },
+          "wan2": { "status": "down", "packet_loss": 100 }
+        },
+        "probe-b": {
+          "wan1": { "status": "up", "latency": 0, "jitter": 0, "packet_loss": 0 }
+        }
+      }
+    },
+    "expected": [
+      { "name": "probe-a", "interface": "wan1", "status": "up", "latency": 10.5, "jitter": 1.25, "packet_loss": 0, "sla_targets_met": ["1", "2"] },
+      { "name": "probe-a", "interface": "wan2", "status": "down", "latency": 0, "jitter": 0, "packet_loss": 100, "sla_targets_met": [] },
+      { "name": "probe-b", "interface": "wan1", "status": "up", "latency": 0, "jitter": 0, "packet_loss": 0, "sla_targets_met": [] }
+    ]
+  },
+  {
+    "scenario": "missing measurements cannot establish that a link is up",
+    "response": {
+      "results": {
+        "probe-c": { "wan1": { "status": "up", "latency": 9 }, "wan2": {}, "wan3": null },
+        "unconfigured": null
+      }
+    },
+    "expected": [
+      { "name": "probe-c", "interface": "wan1", "status": "unknown", "latency": 9, "jitter": 0, "packet_loss": 0, "sla_targets_met": [] },
+      { "name": "probe-c", "interface": "wan2", "status": "unknown", "latency": 0, "jitter": 0, "packet_loss": 0, "sla_targets_met": [] }
+    ]
+  },
+  { "scenario": "empty checks", "response": { "results": {} }, "expected": [] },
+  { "scenario": "missing results", "response": { "status": "error" }, "expected": [] },
+  { "scenario": "no response", "response": null, "expected": [] }
+]

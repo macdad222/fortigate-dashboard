@@ -57,4 +57,4 @@ export type { ToolHandlers } from './tools';
 
 // React hook
 export { useVoiceAgent } from './useVoiceAgent';
-export type { TranscriptEntry, VoiceAgentState, VoiceAgentActions, UseVoiceAgentProps, ProviderApiKeys } from './useVoiceAgent';
+export type { TranscriptEntry, VoiceAgentState, VoiceAgentActions, UseVoiceAgentProps } from './useVoiceAgent';

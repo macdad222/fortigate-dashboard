@@ -4,6 +4,7 @@ import { format } from 'date-fns'
 import { ShieldAlert } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { ThreatReport } from '@/lib/types'
+import { ActivitySummary } from '../SecurityPanel'
 
 const SEVERITY_COLORS: Record<string, string> = {
   critical: '#ff3366',
@@ -31,20 +32,23 @@ export function ThreatTimeline({ report, isLoading }: { report: ThreatReport | u
 
   return (
     <div className="card-glow p-6">
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
         <ShieldAlert className="w-5 h-5 text-cyber-red" />
         <h3 className="text-lg font-semibold text-white">Threat Activity</h3>
-        <span className="text-sm text-slate-400">{total} events</span>
-        <div className="flex gap-2 ml-auto">
+        {total > 0 && <span className="text-sm text-slate-400">{total} recorded events</span>}
+        <div className="flex flex-wrap gap-2 ml-auto">
           {byType.map(([type, count]) => (
             <span key={type} className="badge badge-info">{type.toUpperCase()} {count}</span>
           ))}
         </div>
       </div>
 
-      {!report || report.timeline.length === 0 ? (
-        <p className="text-sm text-slate-500">{isLoading ? 'Loading…' : 'No security events recorded in this range'}</p>
+      {report ? (
+        <ActivitySummary report={report} />
       ) : (
+        <p className="text-sm text-slate-400">{isLoading ? 'Loading…' : 'Security activity unavailable.'}</p>
+      )}
+      {report && report.timeline.length > 0 && (
         <>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
@@ -86,9 +90,9 @@ export function ThreatTimeline({ report, isLoading }: { report: ThreatReport | u
                     <td style={{ color: SEVERITY_COLORS[event.severity] }}>{event.severity}</td>
                     <td className="font-mono text-xs text-slate-300">{event.srcIp || '?'} → {event.dstIp || '?'}</td>
                     <td className="text-slate-300 max-w-xs truncate" title={event.url || event.message || ''}>
-                      {event.message || event.url}
+                      {event.message || event.url || '—'}
                     </td>
-                    <td className="text-slate-400">{event.action}</td>
+                    <td className="text-slate-400">{event.action || 'Unknown'}</td>
                   </tr>
                 ))}
               </tbody>

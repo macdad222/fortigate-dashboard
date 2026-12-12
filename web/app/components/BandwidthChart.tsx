@@ -13,14 +13,16 @@ import {
 } from 'recharts'
 import { ArrowDownCircle, ArrowUpCircle } from 'lucide-react'
 import { format } from 'date-fns'
-import type { BandwidthRecord, TimeRange } from '@/lib/types'
+import type { BandwidthRecord, TimeRange, Throughput } from '@/lib/types'
+import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
 import { TimeRangeSelector } from './TimeRangeSelector'
 
 // SD-WAN interface names to display
-const SDWAN_INTERFACES = ['FiberInternet', 'SpectrumInternet', 'Starlink']
+const SDWAN_INTERFACES = Object.values(INTERFACE_ALIASES)
 
 interface BandwidthChartProps {
   data: BandwidthRecord[]
+  throughput?: Throughput | null
   title?: string
   interfaceName?: string
   sdwanOnly?: boolean
@@ -45,7 +47,7 @@ function formatRate(bytesPerSec: number): string {
   return `${parseFloat((bitsPerSec / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`
 }
 
-export function BandwidthChart({ data, title = 'Bandwidth', interfaceName, sdwanOnly = true, timeRange = '24h', onTimeRangeChange }: BandwidthChartProps) {
+export function BandwidthChart({ data, throughput, title = 'Bandwidth', interfaceName, sdwanOnly = true, timeRange = '24h', onTimeRangeChange }: BandwidthChartProps) {
   const chartData = useMemo(() => {
     // Filter by interface name or SD-WAN interfaces only
     let filtered = data
@@ -63,23 +65,21 @@ export function BandwidthChart({ data, title = 'Bandwidth', interfaceName, sdwan
       if (!acc[timestamp]) {
         acc[timestamp] = { timestamp, rx_rate: 0, tx_rate: 0 }
       }
-      acc[timestamp].rx_rate += record.rx_rate
-      acc[timestamp].tx_rate += record.tx_rate
+      const bucket = acc[timestamp]
+      for (const key of ['rx_rate', 'tx_rate'] as const) {
+        bucket[key] = bucket[key] == null || record[key] == null ? null : bucket[key] + record[key]
+      }
       return acc
-    }, {} as Record<string, { timestamp: string; rx_rate: number; tx_rate: number }>)
+    }, {} as Record<string, Pick<BandwidthRecord, 'timestamp' | 'rx_rate' | 'tx_rate'>>)
 
     return Object.values(grouped).sort((a, b) => 
       new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
     )
   }, [data, interfaceName, sdwanOnly])
 
-  const currentRates = useMemo(() => {
-    if (chartData.length === 0) return { rx: 0, tx: 0 }
-    const latest = chartData[chartData.length - 1]
-    return { rx: latest.rx_rate, tx: latest.tx_rate }
-  }, [chartData])
+  const rate = throughput && Date.now() - Date.parse(throughput.timestamp) <= 90000 ? throughput : null
 
-  if (chartData.length === 0) {
+  if (chartData.length === 0 && !rate) {
     return (
       <div className="card-glow p-6">
         <h3 className="text-lg font-semibold text-white mb-4">{title}</h3>
@@ -90,7 +90,7 @@ export function BandwidthChart({ data, title = 'Bandwidth', interfaceName, sdwan
 
   return (
     <div className="card-glow p-6">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between mb-4">
         <h3 className="text-lg font-semibold text-white">{title}</h3>
         <div className="flex items-center gap-4">
           <div className="flex gap-4">
@@ -98,14 +98,14 @@ export function BandwidthChart({ data, title = 'Bandwidth', interfaceName, sdwan
               <ArrowDownCircle className="w-4 h-4 text-cyber-green" />
               <span className="text-sm text-slate-400">Download:</span>
               <span className="font-mono text-cyber-green text-sm">
-                {formatRate(currentRates.rx)}
+                {rate ? formatRate(rate.downloadBps / 8) : '—'}
               </span>
             </div>
             <div className="flex items-center gap-2">
               <ArrowUpCircle className="w-4 h-4 text-cyber-cyan" />
               <span className="text-sm text-slate-400">Upload:</span>
               <span className="font-mono text-cyber-cyan text-sm">
-                {formatRate(currentRates.tx)}
+                {rate ? formatRate(rate.uploadBps / 8) : '—'}
               </span>
             </div>
           </div>
@@ -115,6 +115,9 @@ export function BandwidthChart({ data, title = 'Bandwidth', interfaceName, sdwan
         </div>
       </div>
 
+      <p className="text-xs text-slate-400">{rate
+        ? `Observed traffic · ${rate.links.map(l => `${l.name} ${Math.round(l.seconds)}s`).join(', ')} · ${new Date(rate.timestamp).toLocaleTimeString()}${rate.missing.length ? ` · Missing ${rate.missing.join(', ')}` : ''}`
+        : 'Current throughput unavailable. Chart shows historical averages.'}</p>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>

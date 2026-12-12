@@ -38,9 +38,8 @@ function getSensorStatus(
 }
 
 function firstCurrent(value: any): number {
-  if (Array.isArray(value) && value[0]?.current !== undefined) return value[0].current
-  if (typeof value === 'number') return value
-  return 0
+  const current = Array.isArray(value) ? value[0]?.current : value
+  return Number.isFinite(current) ? current : NaN
 }
 
 export function isInterfaceUp(link: InterfaceStats['link'] | number): boolean {
@@ -54,7 +53,7 @@ export function normalizeSystem(statusRes: any, resourceRes: any, csfRes: any): 
   const resourceResults = resourceRes?.results || {}
 
   // utc_last_reboot is milliseconds since epoch
-  let uptimeSeconds = 0
+  let uptimeSeconds = NaN
   const csfDevices = csfRes?.results?.devices?.fortigate
   const utcLastReboot = Array.isArray(csfDevices) ? csfDevices[0]?.state?.utc_last_reboot : undefined
   if (utcLastReboot) {
@@ -82,8 +81,8 @@ function toInterfaceStats(name: string, iface: any): InterfaceStats {
     link: iface.link || iface.state || 'down',
     speed: iface.speed || 0,
     duplex: iface.duplex || 'unknown',
-    tx_bytes: iface.tx_bytes || 0,
-    rx_bytes: iface.rx_bytes || 0,
+    tx_bytes: Number.isFinite(iface.tx_bytes) && iface.tx_bytes >= 0 ? iface.tx_bytes : NaN,
+    rx_bytes: Number.isFinite(iface.rx_bytes) && iface.rx_bytes >= 0 ? iface.rx_bytes : NaN,
     tx_packets: iface.tx_packets || 0,
     rx_packets: iface.rx_packets || 0,
     tx_errors: iface.tx_errors || 0,
@@ -96,9 +95,10 @@ export function normalizeInterfaces(res: any): InterfaceStats[] {
   const data = res?.results || res
   if (!data || typeof data !== 'object') return []
   if (Array.isArray(data)) {
-    return data.map((iface: any) => toInterfaceStats(iface.name || iface.interface || 'unknown', iface))
+    return data.filter(Boolean).map((iface: any) => toInterfaceStats(iface.name || iface.interface || 'unknown', iface))
   }
-  return Object.entries(data).map(([name, iface]) => toInterfaceStats(name, iface))
+  return Object.entries(data).filter(([, iface]) => iface && typeof iface === 'object')
+    .map(([name, iface]) => toInterfaceStats(name, iface))
 }
 
 // Response: { results: { "HEALTH_CHECK_NAME": { "interface1": {...}, ... } } }
@@ -110,10 +110,12 @@ export function normalizeSDWan(res: any): SDWanHealth[] {
   for (const [healthCheckName, interfaces] of Object.entries(data)) {
     if (!interfaces || typeof interfaces !== 'object') continue
     for (const [ifaceName, metrics] of Object.entries(interfaces as Record<string, any>)) {
+      if (!metrics) continue
+      const complete = [metrics.latency, metrics.jitter, metrics.packet_loss].every(Number.isFinite)
       health.push({
         name: healthCheckName,
         interface: ifaceName,
-        status: metrics.status || 'unknown',
+        status: metrics.status === 'down' ? 'down' : complete ? metrics.status || 'unknown' : 'unknown',
         latency: metrics.latency || 0,
         jitter: metrics.jitter || 0,
         packet_loss: metrics.packet_loss || 0,
@@ -165,8 +167,8 @@ export function normalizeSwitchClients(res: any): SwitchClient[] {
         hostname: `Port ${port.interface}`,
         switch_name: switchName,
         port: port.interface || '',
-        vlan: typeof port.vlan === 'string' ? port.vlan : String(port.vlan || 0),
-        status: `${port.speed || 0} Mbps`,
+        vlan: String(port.vlan ?? ''),
+        status: port.speed > 0 ? `${port.speed} Mbps` : 'up',
       })
     }
   }
@@ -201,10 +203,6 @@ export function normalizeSecurity(licenseRes: any): SecurityStats | null {
     avEnabled: data.antivirus?.status === 'licensed' || data.antivirus?.status === 'valid',
     webFilterEnabled: data.web_filtering?.status === 'licensed' || data.webfilter?.status === 'licensed',
     appControlEnabled: data.appctrl?.status === 'licensed' || data.application_control?.status === 'licensed',
-    threatsBlocked: 0,
-    intrusionsDetected: 0,
-    malwareBlocked: 0,
-    sitesBlocked: 0,
   }
 }
 
@@ -292,10 +290,13 @@ export function normalizeDhcpLeases(res: any): DHCPLease[] {
 
 export function resolveDeviceHostnames(devices: TopDevice[], leases: DHCPLease[]): TopDevice[] {
   if (leases.length === 0) return devices
-  const ipToHostname = new Map(leases.map(l => [l.ip, l.hostname]))
+  const active = leases.filter(l => l.status !== 'expired' && l.hostname && l.hostname !== 'Unknown')
+  const macKey = (mac: string) => mac.trim().toLowerCase().replace(/[:-]/g, '')
+  const macToHostname = new Map(active.filter(l => l.mac).map(l => [macKey(l.mac), l.hostname]))
+  const ipToHostname = new Map(active.filter(l => l.ip).map(l => [l.ip, l.hostname]))
   return devices.map(device => ({
     ...device,
-    hostname: ipToHostname.get(device.ip) || device.hostname,
+    hostname: (device.mac ? macToHostname.get(macKey(device.mac)) : ipToHostname.get(device.ip)) || device.hostname,
   }))
 }
 
@@ -312,7 +313,7 @@ function eventTimeToMs(eventtime: unknown): number | null {
 
 function logTimestamp(log: any): string {
   const ms = eventTimeToMs(log.eventtime)
-  if (ms !== null) return new Date(ms).toISOString()
+  if (ms !== null && Number.isFinite(new Date(ms).getTime())) return new Date(ms).toISOString()
   if (log.date) {
     // tz is formatted like "-0600"
     const tz = typeof log.tz === 'string' && /^[+-]\d{4}$/.test(log.tz)
@@ -322,13 +323,13 @@ function logTimestamp(log: any): string {
     if (!isNaN(parsed.getTime())) return parsed.toISOString()
     return `${log.date} ${log.time || ''}`.trim()
   }
-  return new Date().toISOString()
+  return ''
 }
 
 export function normalizeSecurityLogs(ipsRes: any, virusRes: any, webfilterRes: any): SecurityLogEntry[] {
   const logs: SecurityLogEntry[] = []
 
-  for (const log of (ipsRes?.results || []).slice(0, 10)) {
+  for (const log of ipsRes?.results || []) {
     logs.push({
       timestamp: logTimestamp(log),
       type: 'ips',
@@ -337,34 +338,34 @@ export function normalizeSecurityLogs(ipsRes: any, virusRes: any, webfilterRes: 
       dstIp: log.dstip || '',
       srcPort: log.srcport,
       dstPort: log.dstport,
-      action: log.action || 'detected',
+      action: log.action || 'unknown',
       message: log.attack || log.msg || 'IPS event',
       attack: log.attack,
     })
   }
 
-  for (const log of (virusRes?.results || []).slice(0, 10)) {
+  for (const log of virusRes?.results || []) {
     logs.push({
       timestamp: logTimestamp(log),
       type: 'virus',
       severity: 'high',
       srcIp: log.srcip || '',
       dstIp: log.dstip || '',
-      action: log.action || 'blocked',
+      action: log.action || 'unknown',
       message: log.virus || log.msg || 'Malware detected',
       virus: log.virus,
     })
   }
 
-  for (const log of (webfilterRes?.results || []).slice(0, 10)) {
+  for (const log of webfilterRes?.results || []) {
     logs.push({
       timestamp: logTimestamp(log),
       type: 'webfilter',
       severity: mapSeverity(log.crlevel || 'low'),
       srcIp: log.srcip || '',
       dstIp: log.dstip || '',
-      action: log.action || 'blocked',
-      message: log.msg || `Blocked: ${log.url || 'Unknown URL'}`,
+      action: log.action || 'unknown',
+      message: log.msg || `Web filter: ${log.url || 'Unknown URL'}`,
       url: log.url,
       category: log.catdesc || log.cat,
       hostname: log.hostname,
@@ -374,7 +375,6 @@ export function normalizeSecurityLogs(ipsRes: any, virusRes: any, webfilterRes: 
 
   return logs
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-    .slice(0, 20)
 }
 
 export function normalizeVpn(ipsecRes: any, sslvpnRes: any): VPNStatus {
@@ -463,7 +463,8 @@ export function normalizeSessions(sessionRes: any, policyRes: any): SessionsSumm
 function normalizeHwMonitor(entries: any[]): HardwareStatus {
   const hardware: HardwareStatus = { sensors: [], fanSpeeds: [], powerSupplies: [] }
   for (const entry of entries) {
-    const value = typeof entry.value === 'number' ? entry.value : 0
+    if (!Number.isFinite(entry?.value)) continue
+    const value = entry.value
     const thresholds = entry.thresholds || {}
     const alarmStatus: 'warning' | 'normal' = entry.alarm ? 'warning' : 'normal'
     switch (entry.type) {

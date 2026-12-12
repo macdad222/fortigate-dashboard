@@ -6,8 +6,9 @@ import type { SystemStatus } from '@/lib/types'
 
 interface SystemOverviewProps {
   system: SystemStatus | null
-  wifiClientCount: number
-  switchClientCount: number
+  wifiClientCount?: number
+  switchClientCount?: number
+  resourcesAvailable?: boolean
 }
 
 function formatUptime(seconds: number): string {
@@ -29,7 +30,7 @@ function getUsageStatus(value: number): 'success' | 'warning' | 'danger' {
   return 'danger'
 }
 
-export function SystemOverview({ system, wifiClientCount, switchClientCount }: SystemOverviewProps) {
+export function SystemOverview({ system, wifiClientCount, switchClientCount, resourcesAvailable = true }: SystemOverviewProps) {
   if (!system) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-4">
@@ -43,8 +44,6 @@ export function SystemOverview({ system, wifiClientCount, switchClientCount }: S
       </div>
     )
   }
-
-  const totalClients = wifiClientCount + switchClientCount
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -65,29 +64,28 @@ export function SystemOverview({ system, wifiClientCount, switchClientCount }: S
 
       <StatusCard
         title="CPU Usage"
-        value={`${system.cpu_usage}%`}
+        value={resourcesAvailable && Number.isFinite(system.cpu_usage) ? `${system.cpu_usage}%` : 'Unavailable'}
         icon={Cpu}
-        status={getUsageStatus(system.cpu_usage)}
+        status={resourcesAvailable && Number.isFinite(system.cpu_usage) ? getUsageStatus(system.cpu_usage) : 'info'}
       />
 
       <StatusCard
         title="Memory"
-        value={`${system.memory_usage}%`}
+        value={resourcesAvailable && Number.isFinite(system.memory_usage) ? `${system.memory_usage}%` : 'Unavailable'}
         icon={HardDrive}
-        status={getUsageStatus(system.memory_usage)}
+        status={resourcesAvailable && Number.isFinite(system.memory_usage) ? getUsageStatus(system.memory_usage) : 'info'}
       />
 
       <StatusCard
         title="WiFi Clients"
-        value={wifiClientCount}
+        value={wifiClientCount ?? 'Unavailable'}
         icon={Wifi}
         status="info"
       />
 
       <StatusCard
-        title="Switch Clients"
-        value={switchClientCount}
-        subtitle={`${totalClients} total`}
+        title="Active switch ports"
+        value={switchClientCount ?? 'Unavailable'}
         icon={Monitor}
         status="info"
       />

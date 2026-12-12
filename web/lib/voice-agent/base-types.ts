@@ -57,11 +57,6 @@ export interface FunctionCall {
  */
 export interface VoiceAgentConfig {
   /**
-   * The API key for the selected provider
-   */
-  apiKey: string;
-
-  /**
    * The system instruction / persona for the agent
    */
   systemInstruction: string;
@@ -116,6 +111,9 @@ export interface VoiceAgentCallbacks {
    * Return the result object to send back to the agent.
    */
   onToolCall?: (functionCall: FunctionCall) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  /** Only results accepted by the active session belong to the next answer. */
+  onToolResult?: (call: FunctionCall, result: Record<string, unknown>) => void;
+  onInterrupted?: () => void;
 }
 
 /**
@@ -136,6 +134,18 @@ export interface IVoiceAgent {
    * Connect to the voice API and start the audio pipeline
    */
   connect(config: VoiceAgentConfig, callbacks: VoiceAgentCallbacks): Promise<void>;
+
+  /** Disable microphone capture without disconnecting or muting playback. */
+  setMuted(muted: boolean): void;
+
+  /** Flush queued playback and suppress the rest of the current response. */
+  stopSpeaking(): void;
+
+  /** Ready with no speech, response, tool call, or audio pending. */
+  isIdle(): boolean;
+
+  /** Submit an announcement only when idle. Never queues a delayed announcement. */
+  announce(text: string): boolean;
 
   /**
    * Disconnect from the voice API and clean up resources

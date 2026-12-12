@@ -26,7 +26,19 @@ export async function POST(request: Request) {
   }
 
   try {
-    const snapshot = await fetchSnapshot()
+    if (process.env.NEXT_PUBLIC_USE_DEMO_DATA === 'true') {
+      return NextResponse.json({ success: true, skipped: 'demo' })
+    }
+    const snapshot = await fetchSnapshot('collector').catch(() => {
+      // A rejected poll still breaks incident confirmation streaks. Do not
+      // reuse a previous successful snapshot or manufacture healthy samples.
+      const collectedAt = new Date()
+      return { collectedAt, data: {
+        collectedAt: collectedAt.toISOString(), system: null, sources: {},
+        interfaces: [], sdwan: [], wifiClients: [], switchClients: [],
+        topDevices: [], topApplications: [], security: null, recentThreats: [],
+      } }
+    })
     const summary = await writeSnapshot(snapshot)
 
     let maintenanceRan = false

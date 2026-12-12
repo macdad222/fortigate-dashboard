@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useEffect } from 'react';
+import Link from 'next/link'
 import { X, Trash2, AlertCircle } from 'lucide-react';
 import { AudioVisualizer } from './AudioVisualizer';
 import { ConnectionState, VoiceProvider } from '@/lib/voice-agent';
@@ -22,6 +23,9 @@ interface VoiceAgentPanelProps {
   activeProvider?: VoiceProvider | null;
   activeModel?: string | null;
   onClearTranscript: () => void;
+  muted: boolean
+  onToggleMute: () => void
+  onStopSpeaking: () => void
 }
 
 /**
@@ -37,6 +41,7 @@ export function VoiceAgentPanel({
   activeProvider,
   activeModel,
   onClearTranscript,
+  muted, onToggleMute, onStopSpeaking,
 }: VoiceAgentPanelProps) {
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
@@ -97,6 +102,7 @@ export function VoiceAgentPanel({
           )}
           <button
             onClick={onClose}
+            aria-label="Minimize voice panel"
             className="p-1.5 hover:bg-navy-700 rounded-lg transition-colors text-slate-400 hover:text-white"
           >
             <X className="w-4 h-4" />
@@ -154,6 +160,15 @@ export function VoiceAgentPanel({
                 }`}
               >
                 {entry.text}
+                {entry.evidence?.map((item, index) => (
+                  <details key={index} className="mt-2 text-xs text-slate-300">
+                    <summary className="cursor-pointer text-cyber-cyan">{item.source}</summary>
+                    <p>{new Date(item.start).toLocaleString()} – {new Date(item.end).toLocaleString()}</p>
+                    <p>{item.summary}</p>
+                    <p>{item.coverage}</p>
+                    <Link href={item.href} className="underline">Show chart</Link>
+                  </details>
+                ))}
               </div>
             </div>
           ))
@@ -164,9 +179,11 @@ export function VoiceAgentPanel({
       {/* Footer hint */}
       {isConnected && (
         <div className="px-4 py-2 border-t border-navy-700/50 bg-navy-900/30">
-          <p className="text-[10px] text-slate-500 text-center">
-            Press <kbd className="px-1 py-0.5 bg-navy-700 rounded text-slate-400">V</kbd> to toggle • Speak naturally to interact
-          </p>
+          <div className="flex justify-between text-xs text-cyber-cyan">
+            <button aria-pressed={muted} onClick={onToggleMute}>{muted ? 'Unmute mic' : 'Mute mic'}</button>
+            <button onClick={onStopSpeaking}>Stop speaking</button>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">{activeProvider && PROVIDER_LABELS[activeProvider]} · {activeModel}</p>
         </div>
       )}
     </div>

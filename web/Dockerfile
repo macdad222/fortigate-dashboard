@@ -22,6 +22,7 @@ COPY . .
 
 # Set environment variables for build
 ENV NEXT_TELEMETRY_DISABLED 1
+ARG NEXT_PUBLIC_USE_DEMO_DATA=false
 
 # Build the application
 RUN npm run build

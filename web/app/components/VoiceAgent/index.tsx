@@ -3,55 +3,70 @@
 import { useState, useEffect, useCallback } from 'react';
 import { VoiceAgentButton } from './VoiceAgentButton';
 import { VoiceAgentPanel } from './VoiceAgentPanel';
-import { useVoiceAgent, type ProviderApiKeys } from '@/lib/voice-agent/useVoiceAgent';
+import { useVoiceAgent } from '@/lib/voice-agent/useVoiceAgent';
 import { VoiceProvider } from '@/lib/voice-agent/base-types';
-import type { DashboardData, TrendData, TimeRange } from '@/lib/types';
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { DashboardData } from '@/lib/types'
+import { MonitorNotices } from '../MonitorNotices'
+import { useMonitorView, demo, liveData } from '../../useMonitorView'
+import { useDeviceNames } from '../../useDeviceNames'
 
-interface VoiceAgentProps {
-  apiKeys: ProviderApiKeys;
-  defaultProvider?: VoiceProvider;
+interface Preferences {
+  configured: Record<VoiceProvider, boolean>
+  voiceProvider: VoiceProvider
   voiceVoice?: string;
-  getDashboardData: () => DashboardData | null;
-  getTrendData: () => TrendData | null;
-  onTimeRangeChange?: (range: TimeRange) => void;
-  onRefreshRequest?: () => void;
+  enableVoiceAgent: boolean
 }
 
 /**
  * Main Voice Agent component with floating button and expandable panel
  * Supports multiple AI providers: Gemini, Grok, OpenAI
  */
-export function VoiceAgent({
-  apiKeys,
-  defaultProvider = 'gemini',
-  voiceVoice,
-  getDashboardData,
-  getTrendData,
-  onTimeRangeChange,
-  onRefreshRequest,
-}: VoiceAgentProps) {
+export function VoiceAgent() {
+  const client = useQueryClient()
+  const { view, setRange, refresh, show } = useMonitorView()
+  const { data: settings } = useQuery<Preferences>({
+    queryKey: ['voice-settings'],
+    queryFn: async () => {
+      const response = await fetch('/api/settings/client')
+      if (!response.ok) throw new Error('Voice settings unavailable')
+      return response.json()
+    },
+  })
+  const defaultProvider = settings?.voiceProvider || 'gemini'
+  const enabled = !!settings?.enableVoiceAgent && !!settings.configured[defaultProvider] && !demo
+  const named = useDeviceNames(enabled)
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
   const [state, actions] = useVoiceAgent({
-    apiKeys,
     defaultProvider,
-    voiceVoice,
-    getDashboardData,
-    getTrendData,
-    onTimeRangeChange,
-    onRefreshRequest,
+    voiceVoice: settings?.voiceVoice,
+    view, show,
+    getDashboardData: () => {
+      const data = client.getQueryData<DashboardData>(['dashboard'])
+      return data ? { ...data, wifiClients: data.wifiClients.map(named), topDevices: data.topDevices.map(named) } : null
+    },
+    onTimeRangeChange: setRange,
+    onRefreshRequest: refresh,
   });
 
-  // Auto-open panel when connected
+  useQuery({
+    queryKey: ['dashboard'], queryFn: () => liveData(),
+    enabled: enabled && (state.isConnected || state.isConnecting),
+    refetchInterval: 30000,
+  })
+
   useEffect(() => {
-    if (state.isConnected && !isPanelOpen) {
-      setIsPanelOpen(true);
-    }
-  }, [state.isConnected, isPanelOpen]);
+    if (state.isConnected || state.error) setIsPanelOpen(true)
+  }, [state.isConnected, state.error])
+  useEffect(() => {
+    if (!enabled && (state.isConnected || state.isConnecting)) void actions.disconnect()
+  }, [enabled, state.isConnected, state.isConnecting, actions.disconnect])
 
   // Keyboard shortcut: V to toggle voice agent
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!enabled || e.repeat || (e.target instanceof HTMLElement && e.target.isContentEditable)) return
       // Don't trigger if user is typing in an input
       if (
         e.target instanceof HTMLInputElement ||
@@ -69,7 +84,7 @@ export function VoiceAgent({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [actions]);
+  }, [actions, enabled]);
 
   const handleButtonClick = useCallback(() => {
     actions.toggle();
@@ -83,14 +98,10 @@ export function VoiceAgent({
     setIsPanelOpen(false);
   }, []);
 
-  // Don't render if no API key for the default provider
-  const hasApiKey = apiKeys[defaultProvider];
-  if (!hasApiKey) {
-    return null;
-  }
-
   return (
     <>
+      <MonitorNotices demo={demo} connected={state.isConnected && !state.muted} announce={actions.announce} />
+      {enabled && <>
       <VoiceAgentButton
         connectionState={state.connectionState}
         onClick={handleButtonClick}
@@ -106,8 +117,12 @@ export function VoiceAgent({
         error={state.error}
         activeProvider={state.activeProvider}
         activeModel={state.activeModel}
+        muted={state.muted}
+        onToggleMute={actions.toggleMute}
+        onStopSpeaking={actions.stopSpeaking}
         onClearTranscript={actions.clearTranscript}
       />
+      </>}
     </>
   );
 }

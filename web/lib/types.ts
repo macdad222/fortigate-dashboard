@@ -75,27 +75,27 @@ export interface BandwidthRecord {
   id: number;
   timestamp: string;
   interface: string;
-  rx_bytes: number;
-  tx_bytes: number;
-  rx_rate: number;
-  tx_rate: number;
+  rx_bytes: number | null;
+  tx_bytes: number | null;
+  rx_rate: number | null;
+  tx_rate: number | null;
 }
 
 export interface SDWanRecord {
   id: number;
   timestamp: string;
   interface: string;
-  latency: number;
-  jitter: number;
-  packet_loss: number;
+  latency: number | null;
+  jitter: number | null;
+  packet_loss: number | null;
   status: string;
 }
 
 export interface ClientCountRecord {
   id: number;
   timestamp: string;
-  wifi_clients: number;
-  switch_clients: number;
+  wifi_clients: number | null;
+  switch_clients: number | null;
 }
 
 // Top device by bandwidth
@@ -116,10 +116,6 @@ export interface SecurityStats {
   avEnabled: boolean;
   webFilterEnabled: boolean;
   appControlEnabled: boolean;
-  threatsBlocked: number;
-  intrusionsDetected: number;
-  malwareBlocked: number;
-  sitesBlocked: number;
 }
 
 // Threat event
@@ -245,7 +241,21 @@ export interface HardwareStatus {
 // ============================================
 
 // Dashboard data types
+export type SourceStatus = { ok: boolean; lastSuccess: string | null }
+export interface Throughput {
+  timestamp: string;
+  links: { name: string; seconds: number; downloadBps: number; uploadBps: number }[];
+  missing: string[];
+  downloadBps: number;
+  uploadBps: number;
+}
+
 export interface DashboardData {
+  collectedAt?: string;
+  sources?: Record<string, SourceStatus>;
+  demo?: boolean;
+  throughput?: Throughput | null;
+  activity?: ThreatReport;
   system: SystemStatus | null;
   interfaces: InterfaceStats[];
   sdwan: SDWanHealth[];
@@ -284,17 +294,23 @@ export const ANALYTICS_REPORTS: AnalyticsReportName[] = ['wan-sla', 'top-devices
 
 export interface WanSlaRow {
   interface: string;
+  healthCheck: string;
+  healthyMinutes: number;
+  degradedMinutes: number;
+  downMinutes: number;
+  unknownMinutes: number;
+  coveragePct: number;
   samples: number;
-  uptimePct: number;
+  uptimePct: number | null;
   p50LatencyMs: number | null;
   p95LatencyMs: number | null;
   avgJitterMs: number | null;
   avgPacketLossPct: number | null;
   maxPacketLossPct: number | null;
-  outOfSlaPct: number;
+  outOfSlaPct: number | null;
   outOfSlaMinutes: number;
-  downloadBytes: number;
-  uploadBytes: number;
+  downloadBytes: number | null;
+  uploadBytes: number | null;
 }
 
 // FortiView reports bytes of the sessions active at each poll, so volumes are
@@ -348,6 +364,10 @@ export interface SecurityEventRow {
 }
 
 export interface ThreatReport {
+  start?: string;
+  end?: string;
+  counts: { blocked: number; detected: number; malwareBlocked: number; sitesBlocked: number };
+  coverage: string;
   totals: { type: string; severity: string; count: number }[];
   timeline: { timestamp: string; critical: number; high: number; medium: number; low: number; info: number }[];
   recent: SecurityEventRow[];
@@ -379,6 +399,8 @@ export interface AnalyticsResponse<R extends AnalyticsReportName = AnalyticsRepo
   report: R;
   range: TimeRange;
   start: string;
+  end: string;
+  coverage: string;
   generatedAt: string;
   data: AnalyticsReportData[R];
 }

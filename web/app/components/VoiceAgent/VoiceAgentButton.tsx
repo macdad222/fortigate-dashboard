@@ -28,7 +28,6 @@ export function VoiceAgentButton({
       {/* Main button */}
       <button
         onClick={onClick}
-        disabled={isConnecting}
         className={`
           relative w-14 h-14 rounded-full flex items-center justify-center
           transition-all duration-300 ease-out
@@ -50,7 +49,7 @@ export function VoiceAgentButton({
           isConnected
             ? 'Click to disconnect'
             : isConnecting
-            ? 'Connecting...'
+            ? 'Cancel connection'
             : 'Click to start voice assistant'
         }
       >

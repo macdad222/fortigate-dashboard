@@ -6,6 +6,8 @@ import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
 import { isInterfaceUp } from '@/lib/fortigate/normalize'
 import { appendRows, type CellValue } from './append'
 import { queryRows, withWriteTransaction } from './db'
+import { upsertDevices } from './inventory'
+import { recordWanPoll } from './incidents'
 
 export interface WriteSummary {
   reachable: boolean
@@ -89,127 +91,22 @@ async function writeSecurityEvents(connection: DuckDBConnection, data: Dashboard
   return unique.length
 }
 
-interface DeviceObservation {
-  key: string
-  mac: string | null
-  source: string
-  ip: string | null
-  hostname: string | null
-  ssid: string | null
-  switchName: string | null
-  port: string | null
-}
-
-function collectDeviceObservations(data: DashboardData): DeviceObservation[] {
-  const devices = new Map<string, DeviceObservation>()
-  const merge = (observation: DeviceObservation) => {
-    const existing = devices.get(observation.key)
-    if (!existing) {
-      devices.set(observation.key, observation)
-      return
-    }
-    existing.ip ??= observation.ip
-    existing.hostname ??= observation.hostname
-    existing.ssid ??= observation.ssid
-  }
-
-  for (const client of data.wifiClients) {
-    if (!client.mac) continue
-    const mac = client.mac.toLowerCase()
-    merge({
-      key: mac,
-      mac,
-      source: 'wifi',
-      ip: blankToNull(client.ip),
-      hostname: blankToNull(client.hostname),
-      ssid: blankToNull(client.ssid),
-      switchName: null,
-      port: null,
-    })
-  }
-
-  for (const lease of data.dhcpLeases || []) {
-    if (!lease.mac || lease.status === 'expired') continue
-    const mac = lease.mac.toLowerCase()
-    merge({
-      key: mac,
-      mac,
-      source: 'dhcp',
-      ip: blankToNull(lease.ip),
-      hostname: blankToNull(lease.hostname),
-      ssid: null,
-      switchName: null,
-      port: null,
-    })
-  }
-
-  for (const client of data.switchClients) {
-    if (!client.port) continue
-    merge({
-      key: `switch:${client.switch_name}:${client.port}`,
-      mac: null,
-      source: 'switch',
-      ip: null,
-      hostname: blankToNull(client.hostname),
-      ssid: null,
-      switchName: client.switch_name,
-      port: client.port,
-    })
-  }
-
-  return Array.from(devices.values())
-}
-
-async function upsertDevices(connection: DuckDBConnection, data: DashboardData, ts: Date): Promise<number> {
-  const observations = collectDeviceObservations(data)
-  if (observations.length === 0) return 0
-
-  // Devices present when the inventory is first populated are not "new"
-  const [{ count }] = await queryRows<{ count: number }>(connection, 'SELECT count(*) AS count FROM devices')
-  const baseline = count === 0
-  const seenAt = ts.toISOString()
-
-  await insertValues(
-    connection,
-    `INSERT INTO devices (device_key, mac, source, ip, hostname, ssid, switch_name, port, first_seen, last_seen, baseline)`,
-    ['', '', '', '', '', '', '', '', '::TIMESTAMPTZ', '::TIMESTAMPTZ', ''],
-    observations.map(device => [
-      device.key,
-      device.mac,
-      device.source,
-      device.ip,
-      device.hostname,
-      device.ssid,
-      device.switchName,
-      device.port,
-      seenAt,
-      seenAt,
-      baseline,
-    ]),
-    `ON CONFLICT (device_key) DO UPDATE SET
-       source = excluded.source,
-       ip = COALESCE(excluded.ip, devices.ip),
-       hostname = COALESCE(excluded.hostname, devices.hostname),
-       ssid = COALESCE(excluded.ssid, devices.ssid),
-       switch_name = COALESCE(excluded.switch_name, devices.switch_name),
-       port = COALESCE(excluded.port, devices.port),
-       last_seen = excluded.last_seen`
-  )
-  return observations.length
-}
-
 export async function writeSnapshot(snapshot: FortiGateSnapshot): Promise<WriteSummary> {
   const { collectedAt: ts, data } = snapshot
 
-  // Without system status the FortiGate is unreachable; writing empty lists
-  // would record false drops to zero clients
-  if (!data.system) {
-    return { reachable: false, rows: {} }
-  }
+  if (data.demo) return { reachable: false, rows: {} }
   const system = data.system
+  const available = (source: string) => data.sources?.[source]?.ok !== false
 
   return withWriteTransaction(async connection => {
     const rows: Record<string, number> = {}
+    const inserted = await queryRows(connection,
+      `INSERT INTO collection_attempts VALUES ($1::TIMESTAMPTZ, $2, $3::JSON)
+       ON CONFLICT DO NOTHING RETURNING ts`,
+      [ts.toISOString(), !!system, JSON.stringify(data.sources ?? {})])
+    if (!inserted.length) return { reachable: !!system, rows }
+    await recordWanPoll(connection, ts, data.sdwan, !!system && available('sdwan'))
+    if (!system) return { reachable: false, rows }
 
     rows.interface_metrics = await appendRows(
       connection,
@@ -246,14 +143,16 @@ export async function writeSnapshot(snapshot: FortiGateSnapshot): Promise<WriteS
       connection,
       'system_metrics',
       ['timestamptz', 'double', 'double', 'double', 'bigint', 'bigint'],
-      [[ts, system.cpu_usage, system.memory_usage, system.disk_usage, data.sessionsSummary?.totalSessions ?? null, system.uptime]]
+      [[ts, available('resources') ? system.cpu_usage : null, available('resources') ? system.memory_usage : null,
+        available('resources') ? system.disk_usage : null, available('sessions') ? data.sessionsSummary?.totalSessions ?? null : null,
+        available('uptime') ? system.uptime : null]]
     )
 
     rows.client_counts = await appendRows(
       connection,
       'client_counts',
       ['timestamptz', 'integer', 'integer'],
-      [[ts, data.wifiClients.length, data.switchClients.length]]
+      [[ts, available('wifi') ? data.wifiClients.length : null, available('switches') ? data.switchClients.length : null]]
     )
 
     rows.client_snapshots = await appendRows(

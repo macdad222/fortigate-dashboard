@@ -25,7 +25,32 @@ export interface FortiGateSnapshot {
   data: DashboardData
 }
 
-export async function fetchSnapshot(): Promise<FortiGateSnapshot> {
+interface SnapshotCache {
+  latest?: FortiGateSnapshot
+  pending?: Promise<FortiGateSnapshot>
+  lastSuccess: Record<string, string>
+}
+
+// Next can bundle the two routes separately. They share one server process.
+const store = globalThis as typeof globalThis & { __fgSnapshot?: SnapshotCache }
+const cache: SnapshotCache = store.__fgSnapshot ??= { lastSuccess: {} }
+
+export function fetchSnapshot(force: boolean | 'collector' = false): Promise<FortiGateSnapshot> {
+  if (cache.pending) return cache.pending
+  // A collector tick can persist a just-finished browser poll. Manual refresh
+  // bypasses the cache; normal collector ticks are 30 seconds apart.
+  const ttl = force === 'collector' ? 5000 : force ? 0 : 45_000
+  if (cache.latest && Date.now() - cache.latest.collectedAt.getTime() < ttl) {
+    return Promise.resolve(cache.latest)
+  }
+  cache.pending = poll().then(snapshot => {
+    cache.latest = snapshot
+    return snapshot
+  }).finally(() => { cache.pending = undefined })
+  return cache.pending
+}
+
+async function poll(): Promise<FortiGateSnapshot> {
   const config = getFortiGateConfig()
   const get = (endpoint: string) => fortigateGet(endpoint, config)
 
@@ -77,24 +102,47 @@ export async function fetchSnapshot(): Promise<FortiGateSnapshot> {
     getAppCatalog(config),
   ])
 
-  const dhcpLeases = normalizeDhcpLeases(dhcpRes)
+  const collectedAt = new Date()
+  const timestamp = collectedAt.toISOString()
+  const inputs: Record<string, unknown> = {
+    system: statusRes?.results, resources: resourceRes?.results, uptime: csfRes?.results,
+    interfaces: interfacesRes?.results, sdwan: sdwanRes?.results, wifi: wifiRes?.results,
+    switches: switchRes?.results, devices: fortiviewRes?.results?.details,
+    apps: appsRes?.results?.details, license: licenseRes?.results, dhcp: dhcpRes?.results,
+    ips: ipsLogRes?.results, virus: virusLogRes?.results, webfilter: webfilterLogRes?.results,
+    ipsec: ipsecRes?.results, sslvpn: sslvpnRes?.results, sessions: sessionRes?.results,
+    policies: policyRes?.results, hardware: sensorRes?.results,
+  }
+  const arrays = ['wifi', 'switches', 'devices', 'apps', 'dhcp', 'ips', 'virus', 'webfilter', 'ipsec', 'sslvpn', 'policies']
+  const system = normalizeSystem(statusRes, resourceRes, csfRes)
+  const sources = Object.fromEntries(Object.entries(inputs).map(([name, value]) => {
+    const ok = name === 'uptime' ? Number.isFinite(system?.uptime) && system!.uptime >= 0
+      : name === 'resources' ? [system?.cpu_usage, system?.memory_usage, system?.disk_usage].some(Number.isFinite)
+      : arrays.includes(name) ? Array.isArray(value) && value.every(item => item && typeof item === 'object')
+      : !!value && typeof value === 'object' && Object.keys(value).length > 0
+    if (ok) cache.lastSuccess[name] = timestamp
+    return [name, { ok, lastSuccess: cache.lastSuccess[name] ?? null }]
+  }))
+  const dhcpLeases = sources.dhcp.ok ? normalizeDhcpLeases(dhcpRes) : []
 
   return {
-    collectedAt: new Date(),
+    collectedAt,
     data: {
-      system: normalizeSystem(statusRes, resourceRes, csfRes),
-      interfaces: normalizeInterfaces(interfacesRes),
+      collectedAt: timestamp,
+      sources,
+      system: sources.system.ok ? system : null,
+      interfaces: sources.interfaces.ok ? normalizeInterfaces(interfacesRes) : [],
       sdwan: normalizeSDWan(sdwanRes),
-      wifiClients: normalizeWifiClients(wifiRes),
-      switchClients: normalizeSwitchClients(switchRes),
-      topDevices: resolveDeviceHostnames(normalizeTopDevices(fortiviewRes), dhcpLeases),
-      topApplications: normalizeTopApplications(appsRes, appCatalog),
+      wifiClients: sources.wifi.ok ? normalizeWifiClients(wifiRes) : [],
+      switchClients: sources.switches.ok ? normalizeSwitchClients(switchRes) : [],
+      topDevices: sources.devices.ok ? resolveDeviceHostnames(normalizeTopDevices(fortiviewRes), dhcpLeases) : [],
+      topApplications: sources.apps.ok ? normalizeTopApplications(appsRes, appCatalog) : [],
       security: normalizeSecurity(licenseRes),
       recentThreats: [],
       dhcpLeases,
-      securityLogs: normalizeSecurityLogs(ipsLogRes, virusLogRes, webfilterLogRes),
-      vpnStatus: normalizeVpn(ipsecRes, sslvpnRes),
-      sessionsSummary: normalizeSessions(sessionRes, policyRes),
+      securityLogs: normalizeSecurityLogs(sources.ips.ok && ipsLogRes, sources.virus.ok && virusLogRes, sources.webfilter.ok && webfilterLogRes),
+      vpnStatus: normalizeVpn(sources.ipsec.ok && ipsecRes, sources.sslvpn.ok && sslvpnRes),
+      sessionsSummary: normalizeSessions(sessionRes, sources.policies.ok && policyRes),
       hardwareStatus: normalizeHardware(sensorRes),
     },
   }

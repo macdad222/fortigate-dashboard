@@ -6,19 +6,19 @@ import type {
   BandwidthRecord,
   ClientCountRecord,
   HistoricalAppRow,
-  HistoricalDeviceRow,
-  NewDeviceRow,
   SDWanRecord,
   SystemReport,
-  ThreatReport,
   TimeRange,
   TrendData,
-  WanSlaRow,
+  Throughput,
 } from '@/lib/types'
-import { interfaceDisplayName, interfaceRawName } from '@/lib/fortigate/aliases'
+import { INTERFACE_ALIASES, interfaceDisplayName, interfaceRawName } from '@/lib/fortigate/aliases'
 import { queryRows, withConnection } from './db'
 import { RETENTION_DAYS } from './maintenance'
-import { SDWAN_SLA, interfaceRatesCte } from './sql'
+import { interfaceRatesCte } from './sql'
+import { wanSlaReport } from './incidents'
+import { topDevicesReport, newDevicesReport } from './inventory'
+import { threatsReport } from './activity'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -66,10 +66,10 @@ async function bandwidthHistory(
        SELECT
          time_bucket(INTERVAL '${bucket}', bucket) AS timestamp,
          interface,
-         coalesce(sum(rx_bytes), 0) AS rx_bytes,
-         coalesce(sum(tx_bytes), 0) AS tx_bytes,
-         coalesce(sum(avg_rx_rate * samples) / nullif(sum(samples), 0), 0) AS rx_rate,
-         coalesce(sum(avg_tx_rate * samples) / nullif(sum(samples), 0), 0) AS tx_rate
+         sum(rx_bytes) AS rx_bytes,
+         sum(tx_bytes) AS tx_bytes,
+         sum(avg_rx_rate * samples) / sum(samples) FILTER (WHERE avg_rx_rate IS NOT NULL) AS rx_rate,
+         sum(avg_tx_rate * samples) / sum(samples) FILTER (WHERE avg_tx_rate IS NOT NULL) AS tx_rate
        FROM hourly
        WHERE $2::VARCHAR IS NULL OR interface = $2
        GROUP BY ALL
@@ -78,10 +78,10 @@ async function bandwidthHistory(
        SELECT
          time_bucket(INTERVAL '${bucket}', ts) AS timestamp,
          interface,
-         coalesce(sum(rx_delta), 0) AS rx_bytes,
-         coalesce(sum(tx_delta), 0) AS tx_bytes,
-         coalesce(avg(rx_rate), 0) AS rx_rate,
-         coalesce(avg(tx_rate), 0) AS tx_rate
+         sum(rx_delta) AS rx_bytes,
+         sum(tx_delta) AS tx_bytes,
+         avg(rx_rate) AS rx_rate,
+         avg(tx_rate) AS tx_rate
        FROM interface_rates
        WHERE $2::VARCHAR IS NULL OR interface = $2
        GROUP BY ALL
@@ -131,9 +131,9 @@ async function sdwanHistory(
      SELECT
        time_bucket(INTERVAL '${bucket}', bucket) AS timestamp,
        interface,
-       coalesce(sum(latency * up_samples) / nullif(sum(up_samples), 0), 0) AS latency,
-       coalesce(sum(jitter * up_samples) / nullif(sum(up_samples), 0), 0) AS jitter,
-       coalesce(sum(packet_loss * up_samples) / nullif(sum(up_samples), 0), 0) AS packet_loss,
+       sum(latency * up_samples) / nullif(sum(up_samples), 0) AS latency,
+       sum(jitter * up_samples) / nullif(sum(up_samples), 0) AS jitter,
+       sum(packet_loss * up_samples) / nullif(sum(up_samples), 0) AS packet_loss,
        sum(up_samples) / sum(samples) AS up_fraction
      FROM samples
      WHERE $2::VARCHAR IS NULL OR interface = $2
@@ -145,7 +145,7 @@ async function sdwanHistory(
     id: 0,
     ...row,
     interface: interfaceDisplayName(row.interface),
-    status: up_fraction >= 0.5 ? 'up' : 'down',
+    status: up_fraction >= 0.5 ? 'up' : 'unknown',
   }))
 }
 
@@ -176,8 +176,8 @@ async function clientHistory(
      )
      SELECT
        time_bucket(INTERVAL '${bucket}', bucket) AS timestamp,
-       round(sum(wifi * samples) / sum(samples))::INTEGER AS wifi_clients,
-       round(sum(switch * samples) / sum(samples))::INTEGER AS switch_clients
+       round(sum(wifi * samples) / sum(samples) FILTER (WHERE wifi IS NOT NULL))::INTEGER AS wifi_clients,
+       round(sum(switch * samples) / sum(samples) FILTER (WHERE switch IS NOT NULL))::INTEGER AS switch_clients
      FROM samples
      GROUP BY ALL
      ORDER BY timestamp`,
@@ -199,102 +199,36 @@ export async function getTrendData(range: TimeRange, interfaceName?: string): Pr
   }))
 }
 
-async function wanSlaReport(connection: DuckDBConnection, start: string): Promise<WanSlaRow[]> {
-  const rows = await queryRows<WanSlaRow>(
+// Rank before filtering invalid deltas: after a reset, never substitute the
+// previous, seemingly valid rate. Only combine counters from the same poll.
+export async function currentThroughput(connection: DuckDBConnection, now = new Date()): Promise<Throughput | null> {
+  const rows = await queryRows<{ interface: string; ts: string; secs: number; rx: number | null; tx: number | null }>(
     connection,
-    `WITH ${interfaceRatesCte('$1::TIMESTAMPTZ')},
-     sla AS (
-       SELECT
-         interface,
-         count(*) AS samples,
-         100.0 * count(*) FILTER (WHERE status = 'up') / count(*) AS uptime_pct,
-         quantile_cont(latency, 0.5) FILTER (WHERE status = 'up') AS p50_latency,
-         quantile_cont(latency, 0.95) FILTER (WHERE status = 'up') AS p95_latency,
-         avg(jitter) FILTER (WHERE status = 'up') AS avg_jitter,
-         avg(packet_loss) FILTER (WHERE status = 'up') AS avg_loss,
-         max(packet_loss) FILTER (WHERE status = 'up') AS max_loss,
-         100.0 * count(*) FILTER (
-           WHERE status <> 'up' OR latency > $2 OR packet_loss > $3 OR jitter > $4
-         ) / count(*) AS out_of_sla_pct,
-         epoch(max(ts) - min(ts)) / 60 AS span_minutes
-       FROM sdwan_metrics
-       WHERE ts >= $1::TIMESTAMPTZ
-       GROUP BY interface
-     ),
-     usage AS (
-       SELECT interface, sum(rx_delta) AS download_bytes, sum(tx_delta) AS upload_bytes
-       FROM interface_rates
-       GROUP BY interface
-     )
-     SELECT
-       sla.interface,
-       samples,
-       uptime_pct AS "uptimePct",
-       p50_latency AS "p50LatencyMs",
-       p95_latency AS "p95LatencyMs",
-       avg_jitter AS "avgJitterMs",
-       avg_loss AS "avgPacketLossPct",
-       max_loss AS "maxPacketLossPct",
-       out_of_sla_pct AS "outOfSlaPct",
-       out_of_sla_pct / 100 * span_minutes AS "outOfSlaMinutes",
-       coalesce(download_bytes, 0) AS "downloadBytes",
-       coalesce(upload_bytes, 0) AS "uploadBytes"
-     FROM sla
-     LEFT JOIN usage USING (interface)
-     ORDER BY sla.interface`,
-    [start, SDWAN_SLA.latencyMs, SDWAN_SLA.packetLossPct, SDWAN_SLA.jitterMs]
-  )
-  return rows.map(row => ({ ...row, interface: interfaceDisplayName(row.interface) }))
+    `WITH ${interfaceRatesCte('$1::TIMESTAMPTZ', '$2::TIMESTAMPTZ')}
+     SELECT interface, ts, secs, rx_rate * 8 AS rx, tx_rate * 8 AS tx
+     FROM interface_rates WHERE ts = (SELECT max(ts) FROM collection_attempts)
+       AND secs <= 90`,
+    [new Date(+now - 90_000).toISOString(), new Date(+now + 1).toISOString()])
+  const links: Throughput['links'] = []
+  const missing: string[] = []
+  for (const [raw, name] of Object.entries(INTERFACE_ALIASES)) {
+    const row = rows.find(r => r.interface === raw)
+    if (!row || row.rx == null || row.tx == null) missing.push(name)
+    else links.push({ name, seconds: row.secs, downloadBps: row.rx, uploadBps: row.tx })
+  }
+  if (!links.length) return null
+  return {
+    timestamp: rows[0].ts, links, missing,
+    downloadBps: links.reduce((n, link) => n + link.downloadBps, 0),
+    uploadBps: links.reduce((n, link) => n + link.uploadBps, 0),
+  }
 }
 
-async function topDevicesReport(connection: DuckDBConnection, start: string, limit: number): Promise<HistoricalDeviceRow[]> {
-  return queryRows<HistoricalDeviceRow>(
-    connection,
-    `WITH polls AS (
-       SELECT count(DISTINCT ts) AS n FROM device_traffic WHERE ts >= $1::TIMESTAMPTZ
-     ),
-     per_device AS (
-       SELECT
-         ip,
-         arg_max(hostname, ts) AS hostname,
-         arg_max(mac, ts) AS mac,
-         count(*) AS polls_seen,
-         sum(sent_bytes) AS sent,
-         sum(rcvd_bytes) AS rcvd,
-         max(sent_bytes + rcvd_bytes) AS peak,
-         avg(sessions) AS avg_sessions,
-         max(ts) AS last_seen
-       FROM device_traffic
-       WHERE ts >= $1::TIMESTAMPTZ
-       GROUP BY ip
-     )
-     SELECT
-       d.ip,
-       coalesce(d.hostname, inv.hostname) AS hostname,
-       coalesce(d.mac, inv.mac) AS mac,
-       100.0 * d.polls_seen / polls.n AS "presencePct",
-       d.sent / polls.n AS "avgSentBytes",
-       d.rcvd / polls.n AS "avgRcvdBytes",
-       d.peak AS "peakBytes",
-       d.avg_sessions AS "avgSessions",
-       d.last_seen AS "lastSeen"
-     FROM per_device d
-     CROSS JOIN polls
-     LEFT JOIN (
-       SELECT ip, arg_max(hostname, last_seen) AS hostname, arg_max(mac, last_seen) AS mac
-       FROM devices WHERE ip IS NOT NULL GROUP BY ip
-     ) inv ON inv.ip = d.ip
-     ORDER BY d.sent + d.rcvd DESC
-     LIMIT $2`,
-    [start, limit]
-  )
-}
-
-async function topAppsReport(connection: DuckDBConnection, start: string, limit: number): Promise<HistoricalAppRow[]> {
+async function topAppsReport(connection: DuckDBConnection, start: string, limit: number, end: string): Promise<HistoricalAppRow[]> {
   return queryRows<HistoricalAppRow>(
     connection,
     `WITH polls AS (
-       SELECT count(DISTINCT ts) AS n FROM app_traffic WHERE ts >= $1::TIMESTAMPTZ
+       SELECT count(DISTINCT ts) AS n FROM app_traffic WHERE ts >= $1::TIMESTAMPTZ AND ts < $3::TIMESTAMPTZ
      )
      SELECT
        app_id AS id,
@@ -307,69 +241,15 @@ async function topAppsReport(connection: DuckDBConnection, start: string, limit:
        avg(sessions) AS "avgSessions"
      FROM app_traffic
      CROSS JOIN polls
-     WHERE ts >= $1::TIMESTAMPTZ
+     WHERE ts >= $1::TIMESTAMPTZ AND ts < $3::TIMESTAMPTZ
      GROUP BY app_id
      ORDER BY sum(sent_bytes + rcvd_bytes) DESC
      LIMIT $2`,
-    [start, limit]
+    [start, limit, end]
   )
 }
 
-async function newDevicesReport(connection: DuckDBConnection, start: string): Promise<NewDeviceRow[]> {
-  return queryRows<NewDeviceRow>(
-    connection,
-    `SELECT
-       device_key AS "deviceKey", mac, source, ip, hostname, ssid,
-       switch_name AS "switchName", port,
-       first_seen AS "firstSeen", last_seen AS "lastSeen"
-     FROM devices
-     WHERE NOT baseline AND first_seen >= $1::TIMESTAMPTZ
-     ORDER BY first_seen DESC
-     LIMIT 200`,
-    [start]
-  )
-}
-
-async function threatsReport(connection: DuckDBConnection, range: TimeRange, start: string): Promise<ThreatReport> {
-  const totals = await queryRows<ThreatReport['totals'][number]>(
-    connection,
-    `SELECT type, severity, count(*) AS count
-     FROM security_events
-     WHERE ts >= $1::TIMESTAMPTZ
-     GROUP BY ALL
-     ORDER BY count DESC`,
-    [start]
-  )
-  const timeline = await queryRows<ThreatReport['timeline'][number]>(
-    connection,
-    `SELECT
-       time_bucket(INTERVAL '${RANGES[range].bucket === '1 minute' ? '5 minutes' : RANGES[range].bucket}', ts) AS timestamp,
-       count(*) FILTER (WHERE severity = 'critical') AS critical,
-       count(*) FILTER (WHERE severity = 'high') AS high,
-       count(*) FILTER (WHERE severity = 'medium') AS medium,
-       count(*) FILTER (WHERE severity = 'low') AS low,
-       count(*) FILTER (WHERE severity = 'info') AS info
-     FROM security_events
-     WHERE ts >= $1::TIMESTAMPTZ
-     GROUP BY ALL
-     ORDER BY timestamp`,
-    [start]
-  )
-  const recent = await queryRows<ThreatReport['recent'][number]>(
-    connection,
-    `SELECT
-       ts AS timestamp, type, severity, src_ip AS "srcIp", dst_ip AS "dstIp",
-       action, message, url, category
-     FROM security_events
-     WHERE ts >= $1::TIMESTAMPTZ
-     ORDER BY ts DESC
-     LIMIT 50`,
-    [start]
-  )
-  return { totals, timeline, recent }
-}
-
-async function systemReport(connection: DuckDBConnection, range: TimeRange, start: string): Promise<SystemReport> {
+async function systemReport(connection: DuckDBConnection, range: TimeRange, start: string, end: string): Promise<SystemReport> {
   const [summary] = await queryRows<SystemReport['summary']>(
     connection,
     `SELECT
@@ -377,17 +257,17 @@ async function systemReport(connection: DuckDBConnection, range: TimeRange, star
        avg(memory) AS "avgMemory", max(memory) AS "maxMemory",
        avg(sessions) AS "avgSessions", max(sessions) AS "maxSessions"
      FROM system_metrics
-     WHERE ts >= $1::TIMESTAMPTZ`,
-    [start]
+     WHERE ts >= $1::TIMESTAMPTZ AND ts < $2::TIMESTAMPTZ`,
+    [start, end]
   )
   const temperatures = await queryRows<SystemReport['temperatures'][number]>(
     connection,
     `SELECT sensor, avg(value) AS avg, max(value) AS max
      FROM hardware_metrics
-     WHERE kind = 'temperature' AND ts >= $1::TIMESTAMPTZ
+     WHERE kind = 'temperature' AND ts >= $1::TIMESTAMPTZ AND ts < $2::TIMESTAMPTZ
      GROUP BY sensor
      ORDER BY max DESC`,
-    [start]
+    [start, end]
   )
   const timeline = await queryRows<SystemReport['timeline'][number]>(
     connection,
@@ -395,10 +275,10 @@ async function systemReport(connection: DuckDBConnection, range: TimeRange, star
        time_bucket(INTERVAL '${RANGES[range].bucket}', ts) AS timestamp,
        avg(cpu) AS cpu, avg(memory) AS memory, avg(sessions) AS sessions
      FROM system_metrics
-     WHERE ts >= $1::TIMESTAMPTZ
+     WHERE ts >= $1::TIMESTAMPTZ AND ts < $2::TIMESTAMPTZ
      GROUP BY ALL
      ORDER BY timestamp`,
-    [start]
+    [start, end]
   )
   return { summary, temperatures, timeline }
 }
@@ -407,24 +287,34 @@ async function systemReport(connection: DuckDBConnection, range: TimeRange, star
 export async function getAnalyticsReport<R extends AnalyticsReportName>(
   report: R,
   range: TimeRange,
-  limit = 10
+  limit = 10,
+  window?: { start: string; end: string }
 ): Promise<AnalyticsResponse<R>> {
-  const start = rangeStart(range).toISOString()
+  const end = window?.end ?? new Date().toISOString()
+  const start = window?.start ?? rangeStart(range, new Date(end)).toISOString()
+  const source = { 'top-devices': 'devices', 'top-apps': 'apps', 'wan-sla': 'sdwan',
+    'new-devices': 'dhcp', threats: 'ips', system: 'resources' }[report]
+  let coverage = ''
 
   const data = await withConnection(async (connection): Promise<AnalyticsReportData[AnalyticsReportName]> => {
+    const [polls] = await queryRows<{ n: number; ok: number }>(connection,
+      `SELECT count(*) AS n, count(*) FILTER (WHERE reachable AND json_extract_string(sources, $3) = 'true') AS ok
+       FROM collection_attempts WHERE ts >= $1::TIMESTAMPTZ AND ts < $2::TIMESTAMPTZ`,
+      [start, end, `$.${source}.ok`])
+    coverage = `${source}: ${polls.ok} successful of ${polls.n} recorded polls. Gaps and older data may lack poll records.`
     switch (report) {
       case 'wan-sla':
-        return wanSlaReport(connection, start)
+        return wanSlaReport(connection, start, end)
       case 'top-devices':
-        return topDevicesReport(connection, start, limit)
+        return topDevicesReport(connection, start, limit, end)
       case 'top-apps':
-        return topAppsReport(connection, start, limit)
+        return topAppsReport(connection, start, limit, end)
       case 'new-devices':
-        return newDevicesReport(connection, start)
+        return newDevicesReport(connection, start, end)
       case 'threats':
-        return threatsReport(connection, range, start)
+        return threatsReport(connection, range, start, end)
       case 'system':
-        return systemReport(connection, range, start)
+        return systemReport(connection, range, start, end)
       default:
         throw new Error(`Unknown report: ${report}`)
     }
@@ -434,6 +324,8 @@ export async function getAnalyticsReport<R extends AnalyticsReportName>(
     report,
     range,
     start,
+    end,
+    coverage,
     generatedAt: new Date().toISOString(),
     data: data as AnalyticsReportData[R],
   }

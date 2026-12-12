@@ -1,5 +1,4 @@
-// HTTP wrapper for the MCP server
-// This allows the Next.js app to communicate with the MCP tools via REST API
+// Optional HTTP wrapper for local integrations. The dashboard does not use it.
 
 import http from 'http';
 import { FortiGateClient } from './fortigate-client.js';
@@ -15,17 +14,6 @@ const fortigate = new FortiGateClient(config);
 const PORT = process.env.MCP_HTTP_PORT || 3001;
 
 const server = http.createServer(async (req, res) => {
-  // CORS headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  
-  if (req.method === 'OPTIONS') {
-    res.writeHead(200);
-    res.end();
-    return;
-  }
-
   // Parse URL
   const url = new URL(req.url || '/', `http://localhost:${PORT}`);
   const pathParts = url.pathname.split('/').filter(Boolean);

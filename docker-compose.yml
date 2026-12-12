@@ -1,26 +1,26 @@
 services:
-  # FortiGate MCP Server (HTTP wrapper)
+  # Optional HTTP wrapper for external integrations; web talks to FortiGate directly.
   fortigate-mcp:
+    profiles: ["mcp"]
     build:
       context: ./fortigate-mcp
       dockerfile: Dockerfile
     container_name: fortigate-mcp
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     environment:
-      - FORTIGATE_HOST=${FORTIGATE_HOST}
-      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY}
+      - FORTIGATE_HOST=${FORTIGATE_HOST:-}
+      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY:-}
       - FORTIGATE_VERIFY_SSL=${FORTIGATE_VERIFY_SSL:-false}
       - MCP_HTTP_PORT=3001
-      - NODE_TLS_REJECT_UNAUTHORIZED=0
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: ["node", "dist/http-server.js"]
     networks:
       - fortigate-net
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3001/health"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3001/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -30,19 +30,21 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_USE_DEMO_DATA: ${USE_DEMO_DATA:-false}
     container_name: fortigate-dashboard
     restart: unless-stopped
     ports:
       - "3002:3000"   # HTTP
       - "3443:3443"   # HTTPS
     environment:
-      - FORTIGATE_HOST=${FORTIGATE_HOST}
-      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY}
+      - FORTIGATE_HOST=${FORTIGATE_HOST:-}
+      - FORTIGATE_API_KEY=${FORTIGATE_API_KEY:-}
       - FORTIGATE_VERIFY_SSL=${FORTIGATE_VERIFY_SSL:-false}
-      - MCP_SERVER_URL=http://fortigate-mcp:3001
       - DATABASE_PATH=/app/data/fortigate.db
       - METRICS_DB_PATH=/app/data/metrics.duckdb
       - METRICS_RETENTION_DAYS=${METRICS_RETENTION_DAYS:-90}
+      - HOME_TIMEZONE=${HOME_TIMEZONE:-America/Chicago}
       - COLLECTOR_SECRET_KEY=${COLLECTOR_SECRET_KEY:?Set COLLECTOR_SECRET_KEY in .env (e.g. openssl rand -hex 32)}
       - JWT_SECRET=${JWT_SECRET:-}
       - ENCRYPTION_SECRET=${ENCRYPTION_SECRET:-}
@@ -56,12 +58,9 @@ services:
     volumes:
       - fortigate-data:/app/data
       - ./certs:/app/certs:ro   # SSL certificates (read-only)
-    depends_on:
-      fortigate-mcp:
-        condition: service_healthy
     networks:
       - fortigate-net
-  # Data Collector (cron job)
+  # Timer only: all collection and database writes run in web.
   collector:
     build:
       context: ./web

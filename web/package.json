@@ -9,7 +9,8 @@
     "start": "node server.js",
     "start:http": "next start",
     "lint": "next lint",
-    "generate-cert": "node scripts/generate-cert.js"
+    "generate-cert": "node scripts/generate-cert.js",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
@@ -19,6 +20,7 @@
     "better-sqlite3": "^11.0.0",
     "clsx": "^2.1.0",
     "date-fns": "^3.0.0",
+    "date-fns-tz": "^3.2.0",
     "jose": "^5.2.0",
     "lucide-react": "^0.300.0",
     "next": "^14.2.35",
@@ -35,6 +37,7 @@
     "autoprefixer": "^10.4.16",
     "postcss": "^8.4.32",
     "tailwindcss": "^3.4.0",
+    "tsx": "^4.23.15",
     "typescript": "^5.3.0"
   }
 }

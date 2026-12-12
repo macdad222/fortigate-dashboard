@@ -1,4 +1,6 @@
 import type { DuckDBConnection } from '@duckdb/node-api'
+import { INCIDENT_SCHEMA } from './incident-schema'
+import { INVENTORY_SCHEMA } from './inventory'
 
 // Append-only list; each migration runs once, in order, inside a transaction
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -192,6 +194,18 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         max_switch_clients INTEGER,
         samples INTEGER
       );
+    `,
+  },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE collection_attempts (
+        ts TIMESTAMPTZ PRIMARY KEY,
+        reachable BOOLEAN NOT NULL,
+        sources JSON NOT NULL
+      );
+      ${INVENTORY_SCHEMA};
+      ${INCIDENT_SCHEMA};
     `,
   },
 ]

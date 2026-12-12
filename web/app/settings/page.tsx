@@ -2,7 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
+import { formatBytes, formatDuration } from '@/lib/format';
+import type { StorageHealth } from '@/app/api/health/storage/route';
 import {
+  Database,
   Settings,
   Server,
   Mic,
@@ -98,6 +102,73 @@ const DEFAULT_VOICES: Record<VoiceProvider, string> = {
   grok: 'Sal',
   openai: 'alloy',
 };
+
+function StoreSize({ name, store }: { name: string; store: StorageHealth['sqlite'] }) {
+  return (
+    <div>
+      <dt className="text-slate-400">{name}</dt>
+      <dd className={store.readable ? 'text-white' : 'text-amber-400'}>
+        {store.readable ? 'Readable' : 'Unavailable'}
+        {store.bytes !== null && ` · ${formatBytes(store.bytes)}`}
+        {store.walBytes === null ? ' · WAL size unknown' : store.walBytes > 0 && ` + ${formatBytes(store.walBytes)} WAL`}
+      </dd>
+    </div>
+  );
+}
+
+function StoragePanel() {
+  const { data, isError } = useQuery<StorageHealth>({
+    queryKey: ['storage-health'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch('/api/health/storage', { cache: 'no-store', signal });
+      if (!response.ok) throw new Error('Storage health unavailable');
+      return response.json();
+    },
+    refetchInterval: 30000,
+  });
+  const metrics = data?.metrics;
+  const attempt = !metrics ? 'Unknown' : metrics.ageSeconds === null ? 'No attempts recorded'
+    : `${formatDuration(metrics.ageSeconds / 60)} ago${metrics.stale ? ' · Stale' : ''}`;
+
+  return (
+    <section className="card-glow p-6 text-sm text-slate-300">
+      <h2 className="flex items-center gap-3 mb-4 text-lg font-semibold text-white">
+        <Database className="w-5 h-5 text-cyber-cyan" />
+        Collector &amp; Storage
+      </h2>
+      {isError ? <p className="text-amber-400">Health check unavailable. Retrying automatically.</p>
+        : !data ? <p>Checking storage…</p> : (
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-slate-400">Last collection attempt</dt>
+              <dd className={metrics?.stale || !metrics?.lastAttemptAt ? 'text-amber-400' : 'text-white'}>
+                {attempt}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-400">Last reachable FortiGate poll</dt>
+              <dd>
+                {!metrics ? 'Unknown' : metrics.lastReachableAt ? new Date(metrics.lastReachableAt).toLocaleString() : 'None recorded'}
+                {metrics?.reachable === false && <span className="text-amber-400"> · Latest poll unreachable</span>}
+              </dd>
+            </div>
+            <StoreSize name="SQLite · settings and users" store={data.sqlite} />
+            <StoreSize name={`DuckDB · metrics${metrics ? ` (schema v${metrics.schemaVersion})` : ''}`} store={data.duckdb} />
+            {metrics && <>
+              <div>
+                <dt className="text-slate-400">Last maintenance · {data.retentionDays} days raw retention</dt>
+                <dd>{metrics.lastMaintenanceAt ? new Date(metrics.lastMaintenanceAt).toLocaleString() : 'Pending'}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-400">Hourly rollups through</dt>
+                <dd>{metrics.rollupUntil ? new Date(metrics.rollupUntil).toLocaleString() : 'Pending'}</dd>
+              </div>
+            </>}
+          </dl>
+        )}
+    </section>
+  );
+}
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -415,6 +486,8 @@ export default function SettingsPage() {
               )}
             </div>
           </div>
+
+          <StoragePanel />
 
           {/* Voice AI Settings */}
           <div className="card-glow p-6">

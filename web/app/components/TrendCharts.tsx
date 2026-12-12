@@ -16,10 +16,11 @@ import {
 import { TrendingUp, Users, Activity } from 'lucide-react'
 import { format } from 'date-fns'
 import { TimeRangeSelector } from './TimeRangeSelector'
+import { INTERFACE_ALIASES } from '@/lib/fortigate/aliases'
 import type { BandwidthRecord, SDWanRecord, ClientCountRecord, TimeRange } from '@/lib/types'
 
 // SD-WAN interface names to filter for bandwidth
-const SDWAN_INTERFACES = ['FiberInternet', 'SpectrumInternet', 'Starlink']
+const SDWAN_INTERFACES = Object.values(INTERFACE_ALIASES)
 
 // Colors for each interface
 const INTERFACE_COLORS: Record<string, string> = {
@@ -29,6 +30,9 @@ const INTERFACE_COLORS: Record<string, string> = {
 }
 
 interface TrendChartsProps {
+  timeRange: TimeRange
+  chart: string
+  onChartChange: (chart: string) => void
   bandwidthData: BandwidthRecord[]
   sdwanData: SDWanRecord[]
   clientData: ClientCountRecord[]
@@ -52,13 +56,11 @@ function getTimeFormat(range: TimeRange): string {
 
 type SDWanMetric = 'latency' | 'jitter' | 'packet_loss'
 
-export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeChange }: TrendChartsProps) {
-  const [timeRange, setTimeRange] = useState<TimeRange>('24h')
-  const [activeChart, setActiveChart] = useState<'bandwidth' | 'sdwan' | 'clients'>('bandwidth')
+export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeChange, timeRange, chart, onChartChange }: TrendChartsProps) {
+  const activeChart = chart === 'sdwan' || chart === 'clients' ? chart : 'bandwidth'
   const [sdwanMetric, setSdwanMetric] = useState<SDWanMetric>('latency')
 
   const handleTimeRangeChange = (range: TimeRange) => {
-    setTimeRange(range)
     onTimeRangeChange?.(range)
   }
 
@@ -79,7 +81,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
       acc[ts][`${record.interface}_rx`] = record.rx_rate
       acc[ts][`${record.interface}_tx`] = record.tx_rate
       return acc
-    }, {} as Record<string, Record<string, string | number>>)
+    }, {} as Record<string, Record<string, string | number | null>>)
 
     return Object.values(grouped).sort((a, b) => 
       new Date(a.timestamp as string).getTime() - new Date(b.timestamp as string).getTime()
@@ -102,7 +104,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
       acc[ts][`${record.interface}_jitter`] = record.jitter
       acc[ts][`${record.interface}_packet_loss`] = record.packet_loss
       return acc
-    }, {} as Record<string, Record<string, string | number>>)
+    }, {} as Record<string, Record<string, string | number | null>>)
 
     return Object.values(grouped).sort((a, b) => 
       new Date(a.timestamp as string).getTime() - new Date(b.timestamp as string).getTime()
@@ -117,7 +119,6 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
         timestamp: c.timestamp,
         wifi: c.wifi_clients,
         switch: c.switch_clients,
-        total: c.wifi_clients + c.switch_clients
       }))
   }, [clientData])
 
@@ -134,7 +135,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
           {tabs.map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveChart(tab.id)}
+              onClick={() => onChartChange(tab.id)}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                 activeChart === tab.id
                   ? 'bg-cyber-cyan/20 text-cyber-cyan'
@@ -315,7 +316,7 @@ export function TrendCharts({ bandwidthData, sdwanData, clientData, onTimeRangeC
                 stackId="1"
                 stroke="#9966ff"
                 fill="url(#switchGradient)"
-                name="Switch Clients"
+                name="Active switch ports"
               />
             </AreaChart>
           </ResponsiveContainer>

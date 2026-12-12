@@ -2,6 +2,7 @@
 
 import { Layers, ArrowDown, ArrowUp } from 'lucide-react'
 import clsx from 'clsx'
+import { formatBytes } from '@/lib/format'
 
 export interface TopApplication {
   id: number
@@ -14,14 +15,6 @@ export interface TopApplication {
 
 interface TopApplicationsPanelProps {
   applications: TopApplication[]
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
 }
 
 // App category colors
@@ -60,19 +53,19 @@ export function TopApplicationsPanel({ applications }: TopApplicationsPanelProps
     )
   }
 
-  // Sort by total bytes and take top 3
   const sortedApps = [...applications]
     .sort((a, b) => (b.sentBytes + b.rcvdBytes) - (a.sentBytes + a.rcvdBytes))
     .slice(0, 8)
 
-  const maxBytes = sortedApps[0] ? sortedApps[0].sentBytes + sortedApps[0].rcvdBytes : 1
+  const maxBytes = Math.max(1, sortedApps[0].sentBytes + sortedApps[0].rcvdBytes)
 
   return (
     <div className="card-glow p-6">
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex items-center gap-3 mb-1">
         <Layers className="w-5 h-5 text-cyber-cyan" />
         <h3 className="text-lg font-semibold text-white">Top Applications</h3>
       </div>
+      <p className="text-xs text-slate-500 mb-4">Latest FortiView sample · ranked by active-session bytes, not bandwidth or transfer totals.</p>
 
       <div className="space-y-4">
         {sortedApps.map((app, index) => {

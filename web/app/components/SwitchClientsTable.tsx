@@ -2,19 +2,18 @@
 
 import { useState, useMemo } from 'react'
 import { Monitor, Search, ArrowUpDown, ArrowUp, ArrowDown, Plug } from 'lucide-react'
-import clsx from 'clsx'
 import type { SwitchClient } from '@/lib/types'
 
 interface SwitchClientsTableProps {
   clients: SwitchClient[]
 }
 
-type SortField = 'hostname' | 'ip' | 'switch_name' | 'port' | 'vlan'
+type SortField = 'switch_name' | 'port' | 'vlan'
 type SortDirection = 'asc' | 'desc'
 
 export function SwitchClientsTable({ clients }: SwitchClientsTableProps) {
   const [search, setSearch] = useState('')
-  const [sortField, setSortField] = useState<SortField>('hostname')
+  const [sortField, setSortField] = useState<SortField>('switch_name')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
 
   const filteredAndSorted = useMemo(() => {
@@ -24,9 +23,7 @@ export function SwitchClientsTable({ clients }: SwitchClientsTableProps) {
     if (search) {
       const lower = search.toLowerCase()
       result = result.filter(c =>
-        c.hostname.toLowerCase().includes(lower) ||
-        c.ip.toLowerCase().includes(lower) ||
-        c.mac.toLowerCase().includes(lower) ||
+        String(c.vlan).toLowerCase().includes(lower) ||
         c.switch_name.toLowerCase().includes(lower) ||
         c.port.toLowerCase().includes(lower)
       )
@@ -72,14 +69,14 @@ export function SwitchClientsTable({ clients }: SwitchClientsTableProps) {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Monitor className="w-5 h-5 text-cyber-cyan" />
-            <h2 className="text-lg font-semibold text-white">Switch Clients</h2>
+            <h2 className="text-lg font-semibold text-white">Active switch ports</h2>
             <span className="badge badge-info">{clients.length}</span>
           </div>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               type="text"
-              placeholder="Search clients..."
+              placeholder="Search ports..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 pr-4 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyber-cyan/50"
@@ -92,17 +89,6 @@ export function SwitchClientsTable({ clients }: SwitchClientsTableProps) {
         <table className="data-table">
           <thead>
             <tr className="bg-navy-800/50">
-              <th onClick={() => handleSort('hostname')} className="cursor-pointer hover:text-white">
-                <div className="flex items-center gap-2">
-                  Hostname <SortIcon field="hostname" />
-                </div>
-              </th>
-              <th onClick={() => handleSort('ip')} className="cursor-pointer hover:text-white">
-                <div className="flex items-center gap-2">
-                  IP Address <SortIcon field="ip" />
-                </div>
-              </th>
-              <th>MAC</th>
               <th onClick={() => handleSort('switch_name')} className="cursor-pointer hover:text-white">
                 <div className="flex items-center gap-2">
                   Switch <SortIcon field="switch_name" />
@@ -124,38 +110,28 @@ export function SwitchClientsTable({ clients }: SwitchClientsTableProps) {
           <tbody>
             {filteredAndSorted.length === 0 ? (
               <tr>
-                <td colSpan={7} className="text-center text-slate-500 py-8">
-                  {search ? 'No clients match your search' : 'No switch clients found'}
+                <td colSpan={4} className="text-center text-slate-500 py-8">
+                  {search ? 'No ports match your search' : 'No active ports reported'}
                 </td>
               </tr>
             ) : (
-              filteredAndSorted.map((client, idx) => {
-                const isUp = client.status === 'up' || client.status === 'connected'
+              filteredAndSorted.map(client => {
                 return (
-                  <tr key={`${client.mac}-${idx}`}>
-                    <td className="font-medium text-white">{client.hostname || 'Unknown'}</td>
-                    <td className="font-mono text-sm">{client.ip || '-'}</td>
-                    <td className="font-mono text-xs text-slate-400">{client.mac}</td>
+                  <tr key={`${client.switch_name}:${client.port}`}>
                     <td>
                       <span className="text-sm text-slate-300">{client.switch_name}</span>
                     </td>
                     <td>
                       <div className="flex items-center gap-1.5">
-                        <Plug className={clsx(
-                          'w-3 h-3',
-                          isUp ? 'text-cyber-green' : 'text-slate-500'
-                        )} />
+                        <Plug className="w-3 h-3 text-cyber-green" />
                         <span className="font-mono text-sm">{client.port}</span>
                       </div>
                     </td>
                     <td>
-                      <span className="badge badge-info">{client.vlan || 1}</span>
+                      <span className="badge badge-info">{client.vlan || '—'}</span>
                     </td>
                     <td>
-                      <span className={clsx(
-                        'badge',
-                        isUp ? 'badge-success' : 'badge-warning'
-                      )}>
+                      <span className="badge badge-success">
                         {client.status || 'unknown'}
                       </span>
                     </td>

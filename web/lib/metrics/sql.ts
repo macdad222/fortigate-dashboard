@@ -17,6 +17,7 @@ export function interfaceRatesCte(startExpr: string, endExpr = 'now()'): string 
       SELECT
         ts,
         interface,
+        speed,
         rx_bytes - lag(rx_bytes) OVER w AS rx_diff,
         tx_bytes - lag(tx_bytes) OVER w AS tx_diff,
         epoch(ts) - epoch(lag(ts) OVER w) AS secs
@@ -28,6 +29,8 @@ export function interfaceRatesCte(startExpr: string, endExpr = 'now()'): string 
       SELECT
         ts,
         interface,
+        speed,
+        secs,
         CASE WHEN secs > 1 AND secs < ${MAX_SAMPLE_GAP_SECONDS} AND rx_diff >= 0 THEN rx_diff END AS rx_delta,
         CASE WHEN secs > 1 AND secs < ${MAX_SAMPLE_GAP_SECONDS} AND tx_diff >= 0 THEN tx_diff END AS tx_delta,
         CASE WHEN secs > 1 AND secs < ${MAX_SAMPLE_GAP_SECONDS} AND rx_diff >= 0 THEN rx_diff / secs END AS rx_rate,

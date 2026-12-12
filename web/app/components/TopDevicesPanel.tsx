@@ -1,7 +1,9 @@
 'use client'
 
 import { Monitor, ArrowDown, ArrowUp } from 'lucide-react'
+import { useDeviceNames } from '../useDeviceNames'
 import clsx from 'clsx'
+import { formatBytes } from '@/lib/format'
 
 export interface TopDevice {
   ip: string
@@ -18,24 +20,8 @@ interface TopDevicesPanelProps {
   devices: TopDevice[]
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
-
-function formatRate(bytesPerSec: number): string {
-  const bitsPerSec = bytesPerSec * 8
-  if (bitsPerSec === 0) return '0 bps'
-  const k = 1000
-  const sizes = ['bps', 'Kbps', 'Mbps', 'Gbps']
-  const i = Math.floor(Math.log(bitsPerSec) / Math.log(k))
-  return `${parseFloat((bitsPerSec / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
-
 export function TopDevicesPanel({ devices }: TopDevicesPanelProps) {
+  const named = useDeviceNames(Boolean(devices?.some(device => device.mac)))
   if (!devices || devices.length === 0) {
     return (
       <div className="card-glow p-6">
@@ -53,22 +39,24 @@ export function TopDevicesPanel({ devices }: TopDevicesPanelProps) {
     .sort((a, b) => (b.sentBytes + b.rcvdBytes) - (a.sentBytes + a.rcvdBytes))
     .slice(0, 10)
 
-  const maxBytes = sortedDevices[0] ? sortedDevices[0].sentBytes + sortedDevices[0].rcvdBytes : 1
+  const maxBytes = Math.max(1, sortedDevices[0].sentBytes + sortedDevices[0].rcvdBytes)
 
   return (
     <div className="card-glow p-6">
-      <div className="flex items-center gap-3 mb-4">
+      <div className="flex items-center gap-3 mb-1">
         <Monitor className="w-5 h-5 text-cyber-purple" />
-        <h3 className="text-lg font-semibold text-white">Top Devices by Bandwidth</h3>
+        <h3 className="text-lg font-semibold text-white">Top Devices</h3>
       </div>
+      <p className="text-xs text-slate-500 mb-4">Latest FortiView sample · ranked by active-session bytes per source address, not bandwidth.</p>
 
       <div className="space-y-3">
         {sortedDevices.map((device, index) => {
           const totalBytes = device.sentBytes + device.rcvdBytes
           const percentage = (totalBytes / maxBytes) * 100
+          const name = named(device).hostname
 
           return (
-            <div key={device.ip} className="relative">
+            <div key={`${device.mac ?? ''}:${device.ip}`} className="relative">
               {/* Background bar */}
               <div
                 className="absolute inset-0 bg-cyber-purple/10 rounded-lg"
@@ -76,7 +64,7 @@ export function TopDevicesPanel({ devices }: TopDevicesPanelProps) {
               />
               
               <div className="relative flex items-center justify-between p-3 rounded-lg border border-slate-700/50 hover:border-cyber-purple/30 transition-colors">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <span className={clsx(
                     'w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold',
                     index === 0 ? 'bg-cyber-yellow text-navy-900' :
@@ -86,9 +74,9 @@ export function TopDevicesPanel({ devices }: TopDevicesPanelProps) {
                   )}>
                     {index + 1}
                   </span>
-                  <div>
-                    <p className="font-mono text-sm text-white">{device.hostname || device.ip}</p>
-                    {device.hostname && (
+                  <div className="min-w-0">
+                    <p className="font-mono text-sm text-white truncate" title={name || device.ip}>{name || device.ip}</p>
+                    {name && (
                       <p className="text-xs text-slate-500">{device.ip}</p>
                     )}
                   </div>

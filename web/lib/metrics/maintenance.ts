@@ -10,7 +10,7 @@ const LAST_RUN_KEY = 'maintenance_last_run'
 const ROLLUP_UNTIL_KEY = 'rollup_until'
 
 const ROLLED_UP_TABLES = ['interface_metrics', 'sdwan_metrics', 'system_metrics', 'client_counts']
-const RAW_ONLY_TABLES = ['client_snapshots', 'device_traffic', 'app_traffic', 'vpn_status', 'hardware_metrics', 'security_events']
+const RAW_ONLY_TABLES = ['collection_attempts', 'client_snapshots', 'device_traffic', 'app_traffic', 'vpn_status', 'hardware_metrics', 'security_events']
 
 async function earliestRawHour(connection: DuckDBConnection): Promise<string | null> {
   const [row] = await queryRows<{ earliest: string | null }>(
